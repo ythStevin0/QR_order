@@ -6,7 +6,14 @@ import '../providers/kitchen_provider.dart';
 import '../widgets/order_card.dart';
 
 class KitchenScreen extends ConsumerStatefulWidget {
-  const KitchenScreen({super.key});
+  final VoidCallback? onBackToCustomerApp;
+  final VoidCallback? onOpenQrSheet;
+
+  const KitchenScreen({
+    super.key,
+    this.onBackToCustomerApp,
+    this.onOpenQrSheet,
+  });
 
   @override
   ConsumerState<KitchenScreen> createState() => _KitchenScreenState();
@@ -111,6 +118,18 @@ class _KitchenScreenState extends ConsumerState<KitchenScreen> {
           ],
         ),
         actions: [
+          if (widget.onOpenQrSheet != null)
+            IconButton(
+              icon: const Icon(Icons.qr_code_2_rounded),
+              tooltip: 'Daftar QR Meja (Untuk Scan HP)',
+              onPressed: widget.onOpenQrSheet,
+            ),
+          if (widget.onBackToCustomerApp != null)
+            IconButton(
+              icon: const Icon(Icons.storefront_outlined),
+              tooltip: 'Ke Aplikasi Pemesanan',
+              onPressed: widget.onBackToCustomerApp,
+            ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Pengaturan IP Backend',

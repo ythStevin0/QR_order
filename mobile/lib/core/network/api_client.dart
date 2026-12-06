@@ -7,6 +7,9 @@ class ApiClient {
   factory ApiClient() => _instance;
 
   late final Dio dio;
+  String? _authToken;
+
+  String? get authToken => _authToken;
 
   ApiClient._internal() {
     dio = Dio(
@@ -34,5 +37,14 @@ class ApiClient {
 
   void updateBaseUrl(String newBaseUrl) {
     dio.options.baseUrl = newBaseUrl;
+  }
+
+  void setAuthToken(String? token) {
+    _authToken = token;
+    if (token != null && token.trim().isNotEmpty) {
+      dio.options.headers['Authorization'] = 'Bearer ${token.trim()}';
+    } else {
+      dio.options.headers.remove('Authorization');
+    }
   }
 }

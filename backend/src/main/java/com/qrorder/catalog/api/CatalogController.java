@@ -1,5 +1,6 @@
 package com.qrorder.catalog.api;
 
+import com.qrorder.catalog.api.dto.DiningTableResponse;
 import com.qrorder.catalog.api.dto.MenuItemResponse;
 import com.qrorder.catalog.api.dto.TableContextResponse;
 import com.qrorder.catalog.application.CatalogService;
@@ -29,6 +30,12 @@ public class CatalogController {
     public ResponseEntity<WebResponse<List<MenuItemResponse>>> getActiveMenu(@PathVariable Long outletId) {
         List<MenuItemResponse> menu = catalogService.getActiveMenu(outletId);
         return ResponseEntity.ok(WebResponse.success(menu));
+    }
+
+    @GetMapping("/tables")
+    public ResponseEntity<WebResponse<List<DiningTableResponse>>> getActiveTables(@PathVariable Long outletId) {
+        List<DiningTableResponse> tables = catalogService.getActiveTables(outletId);
+        return ResponseEntity.ok(WebResponse.success(tables));
     }
 
     @GetMapping("/tables/{tableNumber}")
