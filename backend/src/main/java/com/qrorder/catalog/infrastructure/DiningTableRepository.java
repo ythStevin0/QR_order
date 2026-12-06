@@ -10,4 +10,5 @@ import java.util.Optional;
 public interface DiningTableRepository extends JpaRepository<DiningTable, Long> {
     Optional<DiningTable> findByOutletIdAndTableNumber(Long outletId, String tableNumber);
     List<DiningTable> findByOutletIdAndActiveTrue(Long outletId);
+    List<DiningTable> findByOutletIdAndActiveTrueOrderByTableNumberAsc(Long outletId);
 }

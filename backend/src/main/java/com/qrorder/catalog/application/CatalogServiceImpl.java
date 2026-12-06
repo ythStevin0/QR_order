@@ -1,5 +1,6 @@
 package com.qrorder.catalog.application;
 
+import com.qrorder.catalog.api.dto.DiningTableResponse;
 import com.qrorder.catalog.api.dto.MenuItemResponse;
 import com.qrorder.catalog.api.dto.TableContextResponse;
 import com.qrorder.catalog.domain.DiningTable;
@@ -48,12 +49,23 @@ public class CatalogServiceImpl implements CatalogService {
     }
 
     @Override
+    public List<DiningTableResponse> getActiveTables(Long outletId) {
+        log.info("Fetching active dining tables for outletId={}", outletId);
+        ensureOutletExists(outletId);
+        return diningTableRepository.findByOutletIdAndActiveTrueOrderByTableNumberAsc(outletId)
+                .stream()
+                .map(DiningTableResponse::from)
+                .toList();
+    }
+
+    @Override
     public TableContextResponse getTableContext(Long outletId, String tableNumber) {
         log.info("Validating table context for outletId={} tableNumber={}", outletId, tableNumber);
         Outlet outlet = ensureOutletExists(outletId);
 
         DiningTable table = diningTableRepository.findByOutletIdAndTableNumber(outletId, tableNumber)
-                .orElseThrow(() -> new ResourceNotFoundException("Table '%s' not found in outlet %d".formatted(tableNumber, outletId)));
+                .filter(DiningTable::isActive)
+                .orElseThrow(() -> new ResourceNotFoundException("Table '%s' not found or inactive in outlet %d".formatted(tableNumber, outletId)));
 
         return TableContextResponse.from(outlet, table);
     }

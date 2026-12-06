@@ -24,11 +24,56 @@ import { CartDrawer } from './components/CartDrawer';
 import { PaymentModal } from './components/PaymentModal';
 import { OrderStatusModal } from './components/OrderStatusModal';
 
+function parseInitialQrRoute(): {
+  outletId: number;
+  orderType: OrderType;
+  tableNumber: string;
+} {
+  const pathname = window.location.pathname;
+  const search = new URLSearchParams(window.location.search);
+  const hash = window.location.hash;
+  const pathOrHash = hash ? hash.replace('#', '') : pathname;
+
+  const dineInMatch = pathOrHash.match(/\/o\/(\d+)\/meja\/([^/?#]+)/i);
+  if (dineInMatch) {
+    return {
+      outletId: Number(dineInMatch[1]),
+      orderType: 'DINE_IN',
+      tableNumber: decodeURIComponent(dineInMatch[2]),
+    };
+  }
+
+  const takeawayMatch = pathOrHash.match(/\/o\/(\d+)\/takeaway/i);
+  if (takeawayMatch) {
+    return {
+      outletId: Number(takeawayMatch[1]),
+      orderType: 'TAKE_AWAY',
+      tableNumber: '',
+    };
+  }
+
+  const outletParam = Number(search.get('outlet') || '1') || 1;
+  const typeParam = (search.get('type') || '').toLowerCase();
+  const tableParam = (search.get('table') || search.get('meja') || '').trim();
+
+  if (typeParam === 'takeaway' || typeParam === 'take_away') {
+    return { outletId: outletParam, orderType: 'TAKE_AWAY', tableNumber: '' };
+  }
+  if (tableParam) {
+    const normalized =
+      /^[1-9]$/.test(tableParam) ? tableParam.padStart(2, '0') : tableParam;
+    return { outletId: outletParam, orderType: 'DINE_IN', tableNumber: normalized };
+  }
+
+  return { outletId: outletParam, orderType: 'DINE_IN', tableNumber: '' };
+}
+
 export function App() {
-  // 1. Route / Context Parsing
-  const [outletId, setOutletId] = useState<number>(1);
-  const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
-  const [tableNumber, setTableNumber] = useState<string>('12');
+  const initialRoute = useMemo(() => parseInitialQrRoute(), []);
+  // 1. Route / Context Parsing (no hardcoded Meja 12)
+  const [outletId, setOutletId] = useState<number>(initialRoute.outletId);
+  const [orderType, setOrderType] = useState<OrderType>(initialRoute.orderType);
+  const [tableNumber, setTableNumber] = useState<string>(initialRoute.tableNumber);
 
   // 2. Data State
   const [context, setContext] = useState<TableContext | null>(null);
@@ -54,41 +99,20 @@ export function App() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  // Parse URL on mount
+  // Keep URL listener for hash navigation changes
   useEffect(() => {
-    const parseUrl = () => {
-      const pathname = window.location.pathname;
-      const search = new URLSearchParams(window.location.search);
-      const hash = window.location.hash;
-
-      const pathOrHash = hash ? hash.replace('#', '') : pathname;
-
-      // Match /o/:outletId/meja/:tableNumber
-      const dineInMatch = pathOrHash.match(/\/o\/(\d+)\/meja\/([^/?#]+)/i);
-      // Match /o/:outletId/takeaway
-      const takeawayMatch = pathOrHash.match(/\/o\/(\d+)\/takeaway/i);
-
-      if (dineInMatch) {
-        setOutletId(Number(dineInMatch[1]));
-        setOrderType('DINE_IN');
-        setTableNumber(decodeURIComponent(dineInMatch[2]));
-      } else if (takeawayMatch) {
-        setOutletId(Number(takeawayMatch[1]));
-        setOrderType('TAKE_AWAY');
-        setTableNumber('');
-      } else if (search.get('outlet')) {
-        setOutletId(Number(search.get('outlet')));
-        if (search.get('type') === 'takeaway') {
-          setOrderType('TAKE_AWAY');
-          setTableNumber('');
-        } else {
-          setOrderType('DINE_IN');
-          setTableNumber(search.get('table') || '12');
-        }
-      }
+    const onPopOrHash = () => {
+      const next = parseInitialQrRoute();
+      setOutletId(next.outletId);
+      setOrderType(next.orderType);
+      setTableNumber(next.tableNumber);
     };
-
-    parseUrl();
+    window.addEventListener('hashchange', onPopOrHash);
+    window.addEventListener('popstate', onPopOrHash);
+    return () => {
+      window.removeEventListener('hashchange', onPopOrHash);
+      window.removeEventListener('popstate', onPopOrHash);
+    };
   }, []);
 
   // Restore Active Order session from localStorage if present
@@ -115,7 +139,14 @@ export function App() {
       setIsLoading(true);
       setError(null);
 
-      // 1. Fetch context
+      // 1. Require scanned table QR if Dine-In has no table
+      if (orderType === 'DINE_IN' && !tableNumber) {
+        setError('Silakan scan kode QR yang tertera di meja Anda (contoh: ?outlet=1&table=05) atau gunakan link Take Away (?outlet=1&type=takeaway).');
+        setIsLoading(false);
+        return;
+      }
+
+      // 2. Fetch context
       let ctx: TableContext;
       if (orderType === 'DINE_IN' && tableNumber) {
         ctx = await api.getTableContext(outletId, tableNumber);

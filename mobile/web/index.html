@@ -1,46 +1,179 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="QR Order Kitchen Display System">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="description" content="QR Order - Pemesanan Mandiri & Layar Dapur (KDS)">
 
-  <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="QR Order KDS">
+  <meta name="apple-mobile-web-app-title" content="QR Order">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
-
-  <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>QR Order - Layar Dapur (KDS)</title>
+  <title>QR Order</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <script>
+    window.QrOrderScanner = {
+      isAvailable: function () {
+        return true;
+      },
+      decodeSource: async function (source, width, height) {
+        if (typeof window.BarcodeDetector !== 'undefined') {
+          try {
+            var detector = new BarcodeDetector({ formats: ['qr_code'] });
+            var codes = await detector.detect(source);
+            if (codes && codes.length > 0 && codes[0].rawValue) {
+              return codes[0].rawValue;
+            }
+          } catch (_) {}
+        }
+        // Fallback for iOS Safari / Windows Desktop Chrome via local /__decode_qr helper
+        try {
+          var canvas = document.createElement('canvas');
+          var maxDim = 720;
+          var scale = Math.min(1, maxDim / Math.max(width || 320, height || 320));
+          canvas.width = Math.max(1, Math.round((width || 320) * scale));
+          canvas.height = Math.max(1, Math.round((height || 320) * scale));
+          var ctx = canvas.getContext('2d');
+          ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+          var dataUrl = canvas.toDataURL('image/png');
+          var resp = await fetch(window.location.origin + '/__decode_qr', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image: dataUrl })
+          });
+          if (resp.ok) {
+            var json = await resp.json();
+            if (json && json.codes && json.codes.length > 0) {
+              return json.codes[0];
+            }
+          }
+        } catch (_) {}
+        return null;
+      },
+      scanPhoto: function () {
+        var self = this;
+        return new Promise(function (resolve) {
+          var input = document.createElement('input');
+          input.type = 'file';
+          input.accept = 'image/*';
+          input.setAttribute('capture', 'environment');
+          var settled = false;
+          function finish(val) {
+            if (!settled) {
+              settled = true;
+              resolve(val);
+            }
+          }
+          input.onchange = async function () {
+            if (!input.files || !input.files[0]) {
+              finish('__CANCELLED__');
+              return;
+            }
+            try {
+              var bitmap = await createImageBitmap(input.files[0]);
+              var decoded = await self.decodeSource(bitmap, bitmap.width, bitmap.height);
+              if (decoded) {
+                finish(decoded);
+              } else {
+                finish('__ERROR__:Kode QR tidak terbaca dari foto. Pastikan kode QR terlihat jelas dan terang, lalu coba lagi.');
+              }
+            } catch (err) {
+              finish('__ERROR__:Gagal membaca gambar QR: ' + err);
+            }
+          };
+          input.oncancel = function () {
+            finish('__CANCELLED__');
+          };
+          input.click();
+        });
+      },
+      scanLive: function () {
+        var self = this;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.isSecureContext) {
+          return self.scanPhoto();
+        }
+        return new Promise(async function (resolve) {
+          var stream = null;
+          var active = true;
+          var overlay = document.createElement('div');
+          overlay.style.cssText = 'position:fixed;inset:0;z-index:999999;background:rgba(15,23,42,0.94);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;font-family:sans-serif;color:#fff;';
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+          var title = document.createElement('div');
+          title.textContent = 'Arahkan Kamera ke QR Meja';
+          title.style.cssText = 'font-size:18px;font-weight:800;margin-bottom:14px;';
+
+          var frame = document.createElement('div');
+          frame.style.cssText = 'position:relative;width:min(300px,82vw);height:min(300px,82vw);border:3px solid #F25C05;border-radius:24px;overflow:hidden;background:#000;box-shadow:0 12px 40px rgba(242,92,5,0.35);';
+
+          var video = document.createElement('video');
+          video.setAttribute('playsinline', 'true');
+          video.muted = true;
+          video.autoplay = true;
+          video.style.cssText = 'width:100%;height:100%;object-fit:cover;';
+          frame.appendChild(video);
+
+          var closeBtn = document.createElement('button');
+          closeBtn.textContent = 'Tutup Kamera';
+          closeBtn.style.cssText = 'margin-top:20px;padding:12px 28px;border-radius:999px;border:none;background:#F25C05;color:#fff;font-weight:700;font-size:14px;cursor:pointer;';
+
+          function cleanup(result) {
+            if (!active) return;
+            active = false;
+            if (stream) {
+              stream.getTracks().forEach(function (t) { t.stop(); });
+            }
+            if (overlay.parentNode) {
+              overlay.parentNode.removeChild(overlay);
+            }
+            resolve(result);
+          }
+
+          closeBtn.onclick = function () { cleanup('__CANCELLED__'); };
+          overlay.appendChild(title);
+          overlay.appendChild(frame);
+          overlay.appendChild(closeBtn);
+          document.body.appendChild(overlay);
+
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: 'environment' } },
+              audio: false
+            });
+            video.srcObject = stream;
+            await video.play();
+            (async function tick() {
+              while (active) {
+                try {
+                  if (video.readyState >= 2) {
+                    var found = await self.decodeSource(video, video.videoWidth || 480, video.videoHeight || 480);
+                    if (found) {
+                      cleanup(found);
+                      return;
+                    }
+                  }
+                } catch (_) {}
+                await new Promise(function (r) { setTimeout(r, 350); });
+              }
+            })();
+          } catch (err) {
+            cleanup('__FALLBACK__');
+          }
+        }).then(function (res) {
+          if (res === '__FALLBACK__') {
+            return self.scanPhoto();
+          }
+          return res;
+        });
+      }
+    };
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
