@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../../../core/constants/api_constants.dart';
-import '../../../core/network/api_client.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../models/kitchen_order.dart';
 import '../services/kitchen_service.dart';
 
@@ -61,51 +59,31 @@ class KitchenState {
 }
 
 class KitchenNotifier extends Notifier<KitchenState> {
-  static const _baseUrlPrefKey = 'kitchen_api_base_url';
   Timer? _pollingTimer;
+  int _generation = 0;
+  late int _outletId;
 
   @override
   KitchenState build() {
+    final grant = ref.watch(authProvider.select((auth) => auth.grant));
+    if (grant == null || (grant.role != 'ADMIN' && grant.role != 'KITCHEN')) {
+      return const KitchenState();
+    }
+    _outletId = grant.outletId;
+    final generation = ++_generation;
     ref.onDispose(() {
-      _pollingTimer?.cancel();
+      _generation++;
+      stopAutoPolling();
     });
-
-    // Restore custom API base URL if saved, then load orders and start polling
-    Future.microtask(() async {
-      await _restoreBaseUrl();
-      await loadOrders();
+    Future.microtask(() {
+      if (generation != _generation) return;
+      loadOrders();
       startAutoPolling();
     });
-
     return const KitchenState(isLoading: true);
   }
 
   KitchenService get _service => ref.read(kitchenServiceProvider);
-
-  Future<void> _restoreBaseUrl() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final savedUrl = prefs.getString(_baseUrlPrefKey);
-      if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-        ApiClient().updateBaseUrl(savedUrl.trim());
-      }
-    } catch (_) {
-      // Ignore preference read issues (e.g. in isolated test environments)
-    }
-  }
-
-  Future<void> updateBaseUrl(String url) async {
-    final trimmed = url.trim();
-    if (trimmed.isEmpty) return;
-    ApiClient().updateBaseUrl(trimmed);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_baseUrlPrefKey, trimmed);
-    } catch (_) {
-      // Ignore preference write issues
-    }
-    await loadOrders();
-  }
 
   void startAutoPolling() {
     _pollingTimer?.cancel();
@@ -126,11 +104,13 @@ class KitchenNotifier extends Notifier<KitchenState> {
   }
 
   Future<void> loadOrders({bool silent = false}) async {
+    final generation = _generation;
     if (!silent) {
       state = state.copyWith(isLoading: true, clearError: true);
     }
     try {
-      final orders = await _service.getActiveKitchenOrders(ApiConstants.defaultOutletId);
+      final orders = await _service.getActiveKitchenOrders(_outletId);
+      if (generation != _generation) return;
       state = state.copyWith(
         orders: orders,
         isLoading: false,
@@ -139,6 +119,7 @@ class KitchenNotifier extends Notifier<KitchenState> {
         lastUpdated: DateTime.now(),
       );
     } catch (e) {
+      if (generation != _generation) return;
       state = state.copyWith(
         isLoading: false,
         isOffline: true,
@@ -152,34 +133,41 @@ class KitchenNotifier extends Notifier<KitchenState> {
   }
 
   Future<void> startCooking(String orderId) async {
+    final generation = _generation;
     state = state.copyWith(clearActionError: true);
     try {
       final updated = await _service.updateOrderStatus(
         orderId: orderId,
         status: 'PREPARING',
       );
+      if (generation != _generation) return;
       final updatedList = state.orders.map((o) => o.id == orderId ? updated : o).toList();
       state = state.copyWith(orders: updatedList, isOffline: false);
     } catch (e) {
+      if (generation != _generation) return;
       state = state.copyWith(actionError: 'Gagal mengubah ke Sedang Dimasak: $e');
     }
   }
 
   Future<void> markReady(String orderId) async {
+    final generation = _generation;
     state = state.copyWith(clearActionError: true);
     try {
       final updated = await _service.updateOrderStatus(
         orderId: orderId,
         status: 'READY',
       );
+      if (generation != _generation) return;
       final updatedList = state.orders.map((o) => o.id == orderId ? updated : o).toList();
       state = state.copyWith(orders: updatedList, isOffline: false);
     } catch (e) {
+      if (generation != _generation) return;
       state = state.copyWith(actionError: 'Gagal mengubah ke Siap Saji: $e');
     }
   }
 
   Future<void> markCompleted(String orderId) async {
+    final generation = _generation;
     state = state.copyWith(clearActionError: true);
     try {
       await _service.updateOrderStatus(
@@ -187,9 +175,11 @@ class KitchenNotifier extends Notifier<KitchenState> {
         status: 'COMPLETED',
       );
       // Remove from active list
+      if (generation != _generation) return;
       final updatedList = state.orders.where((o) => o.id != orderId).toList();
       state = state.copyWith(orders: updatedList, isOffline: false);
     } catch (e) {
+      if (generation != _generation) return;
       state = state.copyWith(actionError: 'Gagal menyelesaikan pesanan: $e');
     }
   }
@@ -197,4 +187,4 @@ class KitchenNotifier extends Notifier<KitchenState> {
 
 final kitchenServiceProvider = Provider<KitchenService>((ref) => KitchenService());
 
-final kitchenProvider = NotifierProvider<KitchenNotifier, KitchenState>(KitchenNotifier.new);
+final kitchenProvider = NotifierProvider.autoDispose<KitchenNotifier, KitchenState>(KitchenNotifier.new);

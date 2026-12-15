@@ -1,5 +1,8 @@
 package com.qrorder.ordering.api;
 
+import com.qrorder.identity.application.StaffPrincipal;
+import com.qrorder.identity.domain.StaffRole;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.qrorder.ordering.api.dto.CreateOrderRequest;
 import com.qrorder.ordering.api.dto.OrderResponse;
 import com.qrorder.ordering.application.OrderService;
@@ -39,10 +42,12 @@ public class OrderController {
 
     @GetMapping
     public ResponseEntity<WebResponse<com.qrorder.shared.pagination.CursorPageResponse<OrderResponse>>> getOrdersKeyset(
+            @AuthenticationPrincipal StaffPrincipal staff,
             @RequestParam Long outletId,
             @RequestParam(defaultValue = "20") int limit,
             @RequestParam(required = false) String cursor
     ) {
+        staff.require(outletId, StaffRole.CASHIER);
         com.qrorder.shared.pagination.CursorPageResponse<OrderResponse> page = orderService.getOrdersByOutletKeyset(outletId, limit, cursor);
         return ResponseEntity.ok(WebResponse.success(page));
     }

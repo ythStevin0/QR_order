@@ -1,5 +1,10 @@
+import 'dart:async';
+
+import 'session_store.dart';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/network/api_client.dart';
 import '../../../core/utils/qr_code_matrix.dart';
 import '../../customer/providers/customer_provider.dart';
@@ -12,18 +17,23 @@ enum AppFlowStage {
   scanQr,
   customerHome,
   kitchenKds,
+  admin,
+  cashier,
+  restoring,
   qrTableSheet,
 }
 
 class AppAuthState {
   final AppFlowStage stage;
   final AuthSession session;
+  final StaffRoleInfo? grant;
   final bool isDarkMode;
   final bool isLoading;
   final String? errorMessage;
 
   const AppAuthState({
     this.stage = AppFlowStage.splash,
+    this.grant,
     this.session = const AuthSession(),
     this.isDarkMode = false,
     this.isLoading = false,
@@ -32,6 +42,7 @@ class AppAuthState {
 
   AppAuthState copyWith({
     AppFlowStage? stage,
+    StaffRoleInfo? grant,
     AuthSession? session,
     bool? isDarkMode,
     bool? isLoading,
@@ -40,6 +51,7 @@ class AppAuthState {
   }) {
     return AppAuthState(
       stage: stage ?? this.stage,
+      grant: grant ?? this.grant,
       session: session ?? this.session,
       isDarkMode: isDarkMode ?? this.isDarkMode,
       isLoading: isLoading ?? this.isLoading,
@@ -48,36 +60,95 @@ class AppAuthState {
   }
 }
 
+final entryUriProvider = Provider<Uri>((ref) => Uri.base);
+final sessionStoreProvider = Provider<SessionStore>((ref) => SessionStore());
+
 class AuthNotifier extends Notifier<AppAuthState> {
+  final _client = ApiClient();
+  Timer? _expiry;
+
   @override
   AppAuthState build() {
-    final screenParam = Uri.base.queryParameters['screen']?.toLowerCase();
-    if (screenParam == 'kds') {
-      return AppAuthState(
-        stage: AppFlowStage.kitchenKds,
-        session: AuthSession.guest(),
-      );
+    final uri = ref.watch(entryUriProvider);
+    final screen = uri.queryParameters['screen']?.toLowerCase();
+    _client.onUnauthorized = _expired;
+    ref.onDispose(() {
+      _expiry?.cancel();
+      _client.onUnauthorized = null;
+    });
+    if (screen == 'qr' || screen == 'qr-codes') {
+      return const AppAuthState(stage: AppFlowStage.qrTableSheet);
     }
-    if (screenParam == 'qr' || screenParam == 'qr-codes') {
-      return AppAuthState(
-        stage: AppFlowStage.qrTableSheet,
-        session: AuthSession.guest(),
-      );
+    if (QrPayloadParser.fromUri(uri) != null) {
+      return const AppAuthState(stage: AppFlowStage.customerHome);
     }
+    Future.microtask(() => _restore(screen));
+    return const AppAuthState(stage: AppFlowStage.restoring);
+  }
 
-    // Direct QR scan entry (e.g. phone scanned http://<IP>:3001/?outlet=1&table=05)
-    final qrFromUrl = QrPayloadParser.fromUri(Uri.base);
-    if (qrFromUrl != null) {
-      return AppAuthState(
-        stage: AppFlowStage.customerHome,
-        session: AuthSession.guest(),
-      );
+  Future<void> _restore(String? screen) async {
+    if (!ref.mounted) return;
+    final store = ref.read(sessionStoreProvider);
+    final token = await store.read();
+    if (!ref.mounted) return;
+    if (token != null && token.isNotEmpty) {
+      try {
+        final response = await _client.dio.get(
+          '/auth/me',
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+        if (ref.mounted) {
+          _start(AuthSession.fromLoginResponse(response.data), token);
+        }
+        return;
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 401) await store.save(null);
+      } on FormatException {
+        await store.save(null);
+      } on TypeError {
+        await store.save(null);
+      }
     }
-
-    return AppAuthState(
-      stage: AppFlowStage.splash,
-      session: AuthSession.guest(),
+    if (!ref.mounted) return;
+    state = AppAuthState(
+      stage:
+          screen == 'kds' ||
+              screen == 'admin' ||
+              screen == 'cashier' ||
+              token != null
+          ? AppFlowStage.signIn
+          : AppFlowStage.splash,
     );
+  }
+
+  void _start(AuthSession session, String token) {
+    _client.setAuthToken(token);
+    _expiry?.cancel();
+    _expiry = Timer(session.expiresAt!.difference(DateTime.now()), _expired);
+    state = AppAuthState(session: session, isDarkMode: state.isDarkMode);
+    selectRole(session.roles.first);
+  }
+
+  void selectRole(StaffRoleInfo grant) {
+    if (!state.session.roles.contains(grant)) return;
+    final next = switch (grant.role) {
+      'ADMIN' => AppFlowStage.admin,
+      'CASHIER' => AppFlowStage.cashier,
+      'KITCHEN' => AppFlowStage.kitchenKds,
+      _ => throw StateError('Peran tidak dikenal'),
+    };
+    state = state.copyWith(stage: next, grant: grant, clearError: true);
+  }
+
+  void openStaffHome() {
+    final grant = state.grant;
+    if (grant != null) selectRole(grant);
+  }
+
+  void openCashier() {
+    if (state.grant?.role == 'ADMIN' || state.grant?.role == 'CASHIER') {
+      state = state.copyWith(stage: AppFlowStage.cashier);
+    }
   }
 
   void completeSplash() {
@@ -113,7 +184,14 @@ class AuthNotifier extends Notifier<AppAuthState> {
   }
 
   void openKds() {
-    state = state.copyWith(stage: AppFlowStage.kitchenKds, clearError: true);
+    if (state.grant?.role == 'ADMIN' || state.grant?.role == 'KITCHEN') {
+      state = state.copyWith(stage: AppFlowStage.kitchenKds, clearError: true);
+    } else if (!state.session.isAuthenticated) {
+      state = state.copyWith(
+        stage: AppFlowStage.signIn,
+        errorMessage: 'Masuk dengan akun dapur atau admin untuk membuka KDS.',
+      );
+    }
   }
 
   void openQrTableSheet() {
@@ -145,8 +223,8 @@ class AuthNotifier extends Notifier<AppAuthState> {
   Future<bool> login({
     required String username,
     required String password,
-    bool openKdsOnStaff = false,
   }) async {
+    if (state.isLoading || state.session.isAuthenticated) return false;
     final trimmedUser = username.trim();
     if (trimmedUser.isEmpty || password.isEmpty) {
       state = state.copyWith(
@@ -159,60 +237,75 @@ class AuthNotifier extends Notifier<AppAuthState> {
     try {
       final response = await ApiClient().dio.post(
         '/auth/login',
-        data: {
-          'username': trimmedUser,
-          'password': password,
-        },
+        data: {'username': trimmedUser, 'password': password},
       );
 
       final data = response.data as Map<String, dynamic>;
       final session = AuthSession.fromLoginResponse(data);
-      ApiClient().setAuthToken(session.token);
-
-      final hasQr = ref.read(customerProvider).hasValidContext;
-      final nextStage = (openKdsOnStaff && session.isStaff)
-          ? AppFlowStage.kitchenKds
-          : (session.isStaff
-              ? AppFlowStage.kitchenKds
-              : (hasQr ? AppFlowStage.customerHome : AppFlowStage.scanQr));
-
-      state = state.copyWith(
-        isLoading: false,
-        session: session,
-        stage: nextStage,
-        clearError: true,
-      );
+      final token = data['token'] as String;
+      if (!ref.mounted || token.isEmpty) return false;
+      await ref.read(sessionStoreProvider).save(token);
+      if (!ref.mounted) return false;
+      _start(session, token);
       return true;
     } on DioException catch (e) {
-      String msg = 'Gagal masuk. Periksa username/password Anda.';
-      final resData = e.response?.data;
-      if (resData is Map &&
-          (resData['detail'] != null || resData['message'] != null)) {
-        msg = (resData['detail'] ?? resData['message']).toString();
-      } else if (e.response == null) {
-        msg =
-            'Tidak dapat terhubung ke server backend (${ApiClient().dio.options.baseUrl}).';
+      final msg = switch (e.response?.statusCode) {
+        401 => 'Username atau password salah, atau akun tidak aktif.',
+        429 => 'Terlalu banyak percobaan. Coba lagi dalam satu menit.',
+        _ => 'Tidak dapat masuk. Periksa koneksi ke server.',
+      };
+      if (ref.mounted) {
+        state = state.copyWith(isLoading: false, errorMessage: msg);
       }
-      state = state.copyWith(isLoading: false, errorMessage: msg);
-      return false;
-    } catch (e) {
-      state = state.copyWith(
-        isLoading: false,
-        errorMessage: 'Terjadi kesalahan: $e',
-      );
-      return false;
+    } catch (_) {
+      if (ref.mounted) {
+        state = state.copyWith(
+          isLoading: false,
+          errorMessage: 'Sesi staf tidak valid. Silakan masuk kembali.',
+        );
+      }
+    }
+    return false;
+  }
+
+  void _expired() {
+    if (ref.mounted && state.session.isAuthenticated) {
+      _clear('Sesi atau hak akses telah berakhir. Silakan masuk kembali.');
     }
   }
 
-  void logout() {
-    ApiClient().setAuthToken(null);
-    state = state.copyWith(
-      session: AuthSession.guest(),
+  Future<void> _clear([String? message]) async {
+    _expiry?.cancel();
+    _client.setAuthToken(null);
+    state = AppAuthState(
       stage: AppFlowStage.signIn,
-      clearError: true,
+      isDarkMode: state.isDarkMode,
+      errorMessage: message,
+      isLoading: true,
     );
+    await ref.read(sessionStoreProvider).save(null);
+    if (ref.mounted) {
+      state = state.copyWith(isLoading: false);
+    }
+  }
+
+  Future<void> logout() async {
+    final token = _client.authToken;
+    final cleared = _clear();
+    if (token != null) {
+      try {
+        await _client.dio.post(
+          '/auth/logout',
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+      } on DioException {
+        // Local logout also works while offline.
+      }
+    }
+    await cleared;
   }
 }
 
-final authProvider =
-    NotifierProvider<AuthNotifier, AppAuthState>(AuthNotifier.new);
+final authProvider = NotifierProvider<AuthNotifier, AppAuthState>(
+  AuthNotifier.new,
+);

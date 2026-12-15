@@ -4,8 +4,6 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -14,28 +12,31 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class JwtService {
-
-    private static final Logger log = LoggerFactory.getLogger(JwtService.class);
 
     private final SecretKey secretKey;
     private final long expirationMs;
 
     public JwtService(
-            @Value("${app.jwt.secret:change-me-in-production-this-is-only-for-dev-qrorder-secret-key-at-least-256-bits}") String secret,
+            @Value("${app.jwt.secret:}") String secret,
             @Value("${app.jwt.expiration-ms:3600000}") long expirationMs
     ) {
-        this.secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+        this.secretKey = secret.isBlank() ? Jwts.SIG.HS256.key().build() : Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMs = expirationMs;
     }
 
-    public String generateToken(Long staffId, String username, List<String> roles) {
-        Instant now = Instant.now();
-        Instant expiry = now.plusMillis(expirationMs);
+    public record IssuedToken(UUID id, String value, Instant expiresAt) {}
 
-        return Jwts.builder()
+    public IssuedToken issueToken(Long staffId, String username, List<String> roles) {
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        Instant expiry = now.plusMillis(expirationMs).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+
+        String value = Jwts.builder()
+                .id(id.toString())
                 .subject(username)
                 .claim("staffId", staffId)
                 .claim("roles", roles)
@@ -43,17 +44,22 @@ public class JwtService {
                 .expiration(Date.from(expiry))
                 .signWith(secretKey)
                 .compact();
+        return new IssuedToken(id, value, expiry);
     }
 
     public Claims parseAndValidateToken(String token) {
         try {
-            return Jwts.parser()
+            Claims claims = Jwts.parser()
                     .verifyWith(secretKey)
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
+            if (claims.getId() == null || claims.getExpiration() == null || claims.getSubject() == null) {
+                return null;
+            }
+            UUID.fromString(claims.getId());
+            return claims;
         } catch (JwtException | IllegalArgumentException e) {
-            log.warn("Invalid JWT token: {}", e.getMessage());
             return null;
         }
     }

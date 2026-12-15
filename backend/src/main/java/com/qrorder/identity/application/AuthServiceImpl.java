@@ -6,6 +6,7 @@ import com.qrorder.identity.api.dto.StaffRoleDto;
 import com.qrorder.identity.domain.StaffOutletRole;
 import com.qrorder.identity.domain.StaffUser;
 import com.qrorder.identity.infrastructure.StaffOutletRoleRepository;
+import com.qrorder.identity.infrastructure.StaffSessionRepository;
 import com.qrorder.identity.infrastructure.StaffUserRepository;
 import com.qrorder.shared.error.UnauthorizedException;
 import org.slf4j.Logger;
@@ -17,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 @Service
-@Transactional(readOnly = true)
+@Transactional
 public class AuthServiceImpl implements AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthServiceImpl.class);
@@ -25,36 +26,35 @@ public class AuthServiceImpl implements AuthService {
     private final StaffUserRepository staffUserRepository;
     private final StaffOutletRoleRepository staffOutletRoleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final StaffSessionRepository sessions;
     private final JwtService jwtService;
 
     public AuthServiceImpl(
             StaffUserRepository staffUserRepository,
             StaffOutletRoleRepository staffOutletRoleRepository,
             PasswordEncoder passwordEncoder,
+            StaffSessionRepository sessions,
             JwtService jwtService
     ) {
         this.staffUserRepository = staffUserRepository;
         this.staffOutletRoleRepository = staffOutletRoleRepository;
         this.passwordEncoder = passwordEncoder;
+        this.sessions = sessions;
         this.jwtService = jwtService;
     }
 
     @Override
     public LoginResponse login(LoginRequest request) {
-        log.info("Attempting login for user: {}", request.username());
-
-        StaffUser user = staffUserRepository.findByUsername(request.username())
-                .orElseThrow(() -> {
-                    log.warn("Login failed: user not found [{}]", request.username());
-                    return new UnauthorizedException("Invalid username or password");
-                });
-
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            log.warn("Login failed: invalid password [{}]", request.username());
+        StaffUser user = staffUserRepository.findByUsername(request.username().trim())
+                .orElseThrow(() -> new UnauthorizedException("Invalid username or password"));
+        if (!user.isActive() || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new UnauthorizedException("Invalid username or password");
         }
 
         List<StaffOutletRole> outletRoles = staffOutletRoleRepository.findByStaffUserId(user.getId());
+        if (outletRoles.isEmpty()) {
+            throw new UnauthorizedException("Invalid username or password");
+        }
         List<StaffRoleDto> roleDtos = outletRoles.stream()
                 .map(r -> new StaffRoleDto(r.getOutlet().getId(), r.getRole()))
                 .toList();
@@ -64,9 +64,10 @@ public class AuthServiceImpl implements AuthService {
                 .distinct()
                 .toList();
 
-        String token = jwtService.generateToken(user.getId(), user.getUsername(), roleNames);
+        var token = jwtService.issueToken(user.getId(), user.getUsername(), roleNames);
+        sessions.create(token.id(), user.getId(), token.expiresAt());
         log.info("Login successful for user: {} with roles: {}", user.getUsername(), roleNames);
 
-        return LoginResponse.of(token, user.getUsername(), user.getDisplayName(), roleDtos);
+        return LoginResponse.of(token.value(), user.getUsername(), user.getDisplayName(), roleDtos, token.expiresAt());
     }
 }

@@ -328,42 +328,4 @@ class CustomerApiService {
       throw Exception(_extractError(e));
     }
   }
-
-  Future<CustomerPaymentModel> payWithCash(
-    String orderId,
-    int tenderedAmount,
-  ) async {
-    try {
-      final response = await _dio.post(
-        '/orders/$orderId/payment/cash',
-        data: {
-          'cashierUserId': 1,
-          'tenderedAmount': tenderedAmount,
-        },
-      );
-      final data = response.data['data'] as Map<String, dynamic>;
-      return CustomerPaymentModel.fromJson(data);
-    } on DioException catch (e) {
-      throw Exception(_extractError(e));
-    }
-  }
-
-  Future<CustomerPaymentModel> payWithEdc(String orderId) async {
-    try {
-      final response = await _dio.post(
-        '/orders/$orderId/payment/edc',
-        data: {
-          'bankName': 'BCA',
-          'approvalCode':
-              'APPR-${DateTime.now().millisecondsSinceEpoch % 10000}',
-          'maskedCardNumber': '5210-XXXX-XXXX-1234',
-          'cardType': 'DEBIT',
-        },
-      );
-      final data = response.data['data'] as Map<String, dynamic>;
-      return CustomerPaymentModel.fromJson(data);
-    } on DioException catch (e) {
-      throw Exception(_extractError(e));
-    }
-  }
 }

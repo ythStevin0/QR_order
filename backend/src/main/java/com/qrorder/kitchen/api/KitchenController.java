@@ -1,5 +1,10 @@
 package com.qrorder.kitchen.api;
 
+import com.qrorder.ordering.infrastructure.OrderRepository;
+import org.springframework.security.access.AccessDeniedException;
+import com.qrorder.identity.application.StaffPrincipal;
+import com.qrorder.identity.domain.StaffRole;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.qrorder.kitchen.api.dto.UpdateOrderStatusRequest;
 import com.qrorder.kitchen.application.KitchenService;
 import com.qrorder.ordering.api.dto.OrderResponse;
@@ -17,20 +22,26 @@ import java.util.UUID;
 @RequestMapping("/api/v1")
 public class KitchenController {
 
+    private final OrderRepository orders;
     private final KitchenService kitchenService;
 
-    public KitchenController(KitchenService kitchenService) {
+    public KitchenController(KitchenService kitchenService, OrderRepository orders) {
+        this.orders = orders;
         this.kitchenService = kitchenService;
     }
 
     @GetMapping("/kitchen/orders")
-    public ResponseEntity<WebResponse<List<OrderResponse>>> getActiveOrders(@RequestParam Long outletId) {
+    public ResponseEntity<WebResponse<List<OrderResponse>>> getActiveOrders(
+            @AuthenticationPrincipal StaffPrincipal staff, @RequestParam Long outletId) {
+        staff.require(outletId, StaffRole.KITCHEN);
         List<OrderResponse> orders = kitchenService.getActiveKitchenOrders(outletId);
         return ResponseEntity.ok(WebResponse.success(orders));
     }
 
     @GetMapping(value = "/kitchen/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamKitchenOrders(@RequestParam Long outletId) {
+    public SseEmitter streamKitchenOrders(
+            @AuthenticationPrincipal StaffPrincipal staff, @RequestParam Long outletId) {
+        staff.require(outletId, StaffRole.KITCHEN);
         return kitchenService.registerKitchenStream(outletId);
     }
 
@@ -38,9 +49,15 @@ public class KitchenController {
     public ResponseEntity<WebResponse<OrderResponse>> updateStatus(
             @PathVariable UUID orderId,
             @RequestBody @Valid UpdateOrderStatusRequest request,
-            @RequestHeader(value = "X-Staff-Username", required = false, defaultValue = "KITCHEN_STAFF") String staffUsername
+            @AuthenticationPrincipal StaffPrincipal staff
     ) {
-        OrderResponse response = kitchenService.updateOrderStatus(orderId, request.status(), staffUsername);
+        staff.require(orders.outletForOrder(orderId).orElseThrow(() -> new AccessDeniedException("Unknown order")),
+                StaffRole.KITCHEN);
+        switch (request.status()) {
+            case PREPARING, READY, COMPLETED -> { }
+            default -> throw new AccessDeniedException("Unsupported kitchen transition");
+        }
+        OrderResponse response = kitchenService.updateOrderStatus(orderId, request.status(), staff.username());
         return ResponseEntity.ok(WebResponse.success(response, "Order status updated successfully"));
     }
 

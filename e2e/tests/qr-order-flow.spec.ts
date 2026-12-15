@@ -31,6 +31,18 @@ function flutterByLabelOrText(page: Page, text: string) {
     .first();
 }
 
+async function loginStaff(page: Page, screen: string, username: string, password: string) {
+  await page.goto(`http://127.0.0.1:3001/?screen=${screen}`);
+  await ensureFlutterSemantics(page, 'Masuk Akun');
+  const user = page.getByRole('textbox', { name: /Contoh: kitchen1/ });
+  const secret = page.getByRole('textbox', { name: 'Masukkan kata sandi' });
+  await user.click();
+  await user.pressSequentially(username, { delay: 35 });
+  await secret.click();
+  await secret.pressSequentially(password, { delay: 35 });
+  await page.getByRole('button', { name: 'Masuk', exact: true }).click();
+}
+
 async function expectActiveOrderStep(page: Page, stepLabel: string) {
   const stepHeader = page.locator('div.justify-between', {
     has: page.getByRole('heading', { name: stepLabel, exact: true }),
@@ -54,8 +66,13 @@ async function scrollFlutterIntoViewport(page: Page, locator: ReturnType<Page['l
 }
 
 test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutter KDS)', () => {
-  test.beforeAll(() => {
+  test.beforeAll(async ({ request }) => {
     fs.mkdirSync(ARTIFACT_SCREENSHOT_DIR, { recursive: true });
+    // Avoid running the checkout against the offline catalog during backend startup.
+    await expect.poll(async () => {
+      const response = await request.get('http://127.0.0.1:3001/api/v1/outlets/1');
+      return response.status();
+    }, { timeout: 45_000, message: 'Backend outlet 1 belum siap' }).toBe(200);
   });
 
   test('Dynamic QR Scan Flow: Real ISO QR Decode -> Direct Table Routing (Meja 05) + Invalid QR Rejection + Dine-In Order -> KDS', async ({
@@ -202,9 +219,10 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     await expect(customerPage.getByText('Terhubung Real-Time (SSE)')).toBeVisible();
     await expectActiveOrderStep(customerPage, 'Lunas');
 
-    // 4. Open Flutter KDS Web directly via ?screen=kds
-    await kdsPage.goto('http://127.0.0.1:3001/?screen=kds');
-    await ensureFlutterSemantics(kdsPage, 'Layar Dapur (KDS)');
+    // 4. The KDS link must require staff authentication.
+    await loginStaff(kdsPage, 'kds', process.env.KITCHEN_USERNAME ?? 'kitchen1',
+      process.env.KITCHEN_PASSWORD ?? 'admin123');
+    await expect(flutterByLabelOrText(kdsPage, 'Layar Dapur (KDS)')).toBeVisible();
 
     await expect(
       flutterByLabelOrText(kdsPage, 'Outlet Utama • Terhubung (Auto-Sync)')
@@ -247,5 +265,45 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
 
     expect(customerErrors).toEqual([]);
     expect(kdsErrors).toEqual([]);
+  });
+
+  test('Cashier confirms a guest order, restores the session and signs out', async ({page, request}) => {
+    const response = await request.post('http://127.0.0.1:3001/api/v1/orders', {
+      data: {outletId: 1, orderType: 'TAKE_AWAY', customerName: 'PW_Cashier',
+        items: [{menuItemId: 3, quantity: 1}]},
+    });
+    expect(response.status()).toBe(201);
+    const {data: order} = await response.json();
+    await loginStaff(page, 'cashier', process.env.CASHIER_USERNAME ?? 'cashier1',
+      process.env.CASHIER_PASSWORD ?? 'admin123');
+    await expect(flutterByLabelOrText(page, 'Dashboard Kasir')).toBeVisible();
+    await expect(flutterByLabelOrText(page, order.id.substring(0, 8).toUpperCase())).toBeVisible();
+    await page.getByRole('button', {name: 'Terima pembayaran'}).first().click();
+    const tender = page.getByRole('textbox', {name: 'Uang diterima (Rp)'});
+    await tender.click();
+    await tender.pressSequentially(String(order.total), {delay: 40});
+    await expect(flutterByLabelOrText(page, 'Kembalian Rp 0')).toBeVisible();
+    const paid = page.waitForResponse(r => r.url().endsWith('/orders/' + order.id + '/payment/cash'));
+    await page.getByRole('button', {name: 'Konfirmasi lunas'}).click();
+    expect((await paid).status()).toBe(200);
+    await page.reload();
+    await ensureFlutterSemantics(page, 'Dashboard Kasir');
+    await page.getByRole('button', {name: 'Keluar'}).click();
+    await expect(flutterByLabelOrText(page, 'Masuk Akun')).toBeVisible();
+    await page.reload();
+    await ensureFlutterSemantics(page, 'Masuk Akun');
+  });
+
+  test('Admin can open the kitchen and cashier dashboards', async ({page}) => {
+    await loginStaff(page, 'admin', process.env.ADMIN_USERNAME ?? 'admin',
+      process.env.ADMIN_PASSWORD ?? 'admin123');
+    await expect(flutterByLabelOrText(page, 'Dashboard Admin')).toBeVisible();
+    await flutterByLabelOrText(page, 'Buka Kasir').click();
+    await expect(flutterByLabelOrText(page, 'Dashboard Kasir')).toBeVisible();
+    await page.getByRole('button', {name: 'Dashboard Admin'}).click();
+    await flutterByLabelOrText(page, 'Layar Dapur').click();
+    await expect(flutterByLabelOrText(page, 'Layar Dapur (KDS)')).toBeVisible();
+    await page.getByRole('button', {name: 'Keluar'}).click();
+    await expect(flutterByLabelOrText(page, 'Masuk Akun')).toBeVisible();
   });
 });

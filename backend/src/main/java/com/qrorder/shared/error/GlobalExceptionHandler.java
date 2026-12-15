@@ -55,6 +55,11 @@ public class GlobalExceptionHandler {
         return buildProblem(HttpStatus.BAD_REQUEST, "Bad Request", ex.getMessage(), "bad-request");
     }
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ProblemDetail handleForbidden() {
+        return buildProblem(HttpStatus.FORBIDDEN, "Forbidden", "Access denied for this outlet", "forbidden");
+    }
+
     @ExceptionHandler(UnauthorizedException.class)
     public ProblemDetail handleUnauthorized(UnauthorizedException ex) {
         log.warn("Unauthorized access [traceId={}]: {}", getTraceId(), ex.getMessage());
@@ -63,7 +68,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
     public ProblemDetail handleMessageNotReadable(org.springframework.http.converter.HttpMessageNotReadableException ex) {
-        log.warn("Malformed JSON request [traceId={}]: {}", getTraceId(), ex.getMessage());
+        log.warn("Malformed JSON request [traceId={}]", getTraceId());
         return buildProblem(HttpStatus.BAD_REQUEST, "Malformed JSON Request", "The request body could not be parsed or contains unrecognized fields", "malformed-json");
     }
 

@@ -1,7 +1,7 @@
 package com.qrorder.shared.config;
 
 import com.qrorder.identity.application.JwtService;
-import io.jsonwebtoken.Claims;
+import com.qrorder.identity.infrastructure.StaffSessionRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,43 +13,35 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Collections;
-import java.util.List;
+import java.util.UUID;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+    private final JwtService jwt;
+    private final StaffSessionRepository sessions;
 
-    private final JwtService jwtService;
-
-    public JwtAuthenticationFilter(JwtService jwtService) {
-        this.jwtService = jwtService;
+    public JwtAuthenticationFilter(JwtService jwt, StaffSessionRepository sessions) {
+        this.jwt = jwt;
+        this.sessions = sessions;
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String authHeader = request.getHeader("Authorization");
-
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            String token = authHeader.substring(7);
-            Claims claims = jwtService.parseAndValidateToken(token);
-
-            if (claims != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                String username = claims.getSubject();
-                @SuppressWarnings("unchecked")
-                List<String> roles = claims.get("roles", List.class);
-
-                List<SimpleGrantedAuthority> authorities = roles != null
-                        ? roles.stream().map(r -> new SimpleGrantedAuthority("ROLE_" + r)).toList()
-                        : Collections.emptyList();
-
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(username, null, authorities);
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+        String header = request.getHeader("Authorization");
+        if (header != null && header.startsWith("Bearer ")) {
+            var claims = jwt.parseAndValidateToken(header.substring(7));
+            if (claims != null) {
+                sessions.findActive(UUID.fromString(claims.getId()))
+                        .filter(staff -> staff.username().equals(claims.getSubject()))
+                        .ifPresent(staff -> {
+                            var authorities = staff.roles().stream()
+                                    .map(r -> new SimpleGrantedAuthority("ROLE_" + r.role())).distinct().toList();
+                            SecurityContextHolder.getContext().setAuthentication(
+                                    UsernamePasswordAuthenticationToken.authenticated(staff, null, authorities));
+                        });
             }
         }
-
-        filterChain.doFilter(request, response);
+        chain.doFilter(request, response);
     }
 }

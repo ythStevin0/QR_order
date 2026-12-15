@@ -1,5 +1,6 @@
 package com.qrorder.identity.api.dto;
 
+import java.time.Instant;
 import java.util.List;
 
 public record LoginResponse(
@@ -7,9 +8,10 @@ public record LoginResponse(
         String tokenType,
         String username,
         String displayName,
-        List<StaffRoleDto> roles
+        List<StaffRoleDto> roles,
+        Instant expiresAt
 ) {
-    public static LoginResponse of(String token, String username, String displayName, List<StaffRoleDto> roles) {
-        return new LoginResponse(token, "Bearer", username, displayName, roles);
+    public static LoginResponse of(String token, String username, String displayName, List<StaffRoleDto> roles, Instant expiresAt) {
+        return new LoginResponse(token, "Bearer", username, displayName, roles, expiresAt);
     }
 }

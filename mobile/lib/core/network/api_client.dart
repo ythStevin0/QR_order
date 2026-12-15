@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../constants/api_constants.dart';
 
 class ApiClient {
@@ -24,19 +25,47 @@ class ApiClient {
       ),
     );
 
-    if (kDebugMode) {
-      dio.interceptors.add(
-        LogInterceptor(
-          requestBody: true,
-          responseBody: true,
-          logPrint: (obj) => debugPrint('[API] $obj'),
-        ),
-      );
-    }
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onError: (error, handler) {
+          final status = error.response?.statusCode;
+          if ((status == 401 || status == 403) &&
+              _authToken != null &&
+              error.requestOptions.headers['Authorization'] ==
+                  'Bearer $_authToken') {
+            onUnauthorized?.call();
+          }
+          handler.next(error);
+        },
+      ),
+    );
   }
 
-  void updateBaseUrl(String newBaseUrl) {
-    dio.options.baseUrl = newBaseUrl;
+  void Function()? onUnauthorized;
+  static const _baseKey = 'kitchen_api_base_url';
+
+  Future<void> restoreBaseUrl() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_baseKey);
+    if (saved != null && _validBase(saved)) dio.options.baseUrl = saved;
+  }
+
+  bool _validBase(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null &&
+        ['http', 'https'].contains(uri.scheme) &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment;
+  }
+
+  Future<bool> updateBaseUrl(String url) async {
+    if (!_validBase(url) || _authToken != null) return false;
+    dio.options.baseUrl = url;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_baseKey, url);
+    return true;
   }
 
   void setAuthToken(String? token) {

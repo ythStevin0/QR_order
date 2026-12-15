@@ -1,73 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/network/api_client.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../auth/screens/staff_actions.dart';
 import '../../../core/theme/app_theme.dart';
 import '../providers/kitchen_provider.dart';
 import '../widgets/order_card.dart';
 
 class KitchenScreen extends ConsumerStatefulWidget {
-  final VoidCallback? onBackToCustomerApp;
-  final VoidCallback? onOpenQrSheet;
-
-  const KitchenScreen({
-    super.key,
-    this.onBackToCustomerApp,
-    this.onOpenQrSheet,
-  });
+  const KitchenScreen({super.key});
 
   @override
   ConsumerState<KitchenScreen> createState() => _KitchenScreenState();
 }
 
 class _KitchenScreenState extends ConsumerState<KitchenScreen> {
-  void _showSettingsDialog() {
-    final controller = TextEditingController(text: ApiClient().dio.options.baseUrl);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pengaturan API Backend'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Gunakan 10.0.2.2 untuk Android Emulator, localhost untuk Desktop/Web, atau IP WiFi laptop Anda jika menggunakan HP fisik.',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(
-                labelText: 'Base URL Backend',
-                border: OutlineInputBorder(),
-                hintText: 'http://10.0.2.2:8080/api/v1',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final nextUrl = controller.text.trim();
-              ref.read(kitchenProvider.notifier).updateBaseUrl(nextUrl);
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Base URL diubah ke: $nextUrl')),
-              );
-            },
-            child: const Text('Simpan'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    final outlet = ref.watch(authProvider).grant?.outletId ?? 1;
+    final name = outlet == 1 ? 'Outlet Utama' : 'Outlet #$outlet';
     final state = ref.watch(kitchenProvider);
     final notifier = ref.read(kitchenProvider.notifier);
 
@@ -100,16 +50,16 @@ class _KitchenScreenState extends ConsumerState<KitchenScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                const Text(
+                const Flexible(child: FittedBox(fit: BoxFit.scaleDown, child: Text(
                   'Layar Dapur (KDS)',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
+                ))),
               ],
             ),
             Text(
               state.isOffline
-                  ? 'Outlet Utama • Terputus dari Server'
-                  : 'Outlet Utama • Terhubung (Auto-Sync)',
+                  ? '$name • Terputus dari Server'
+                  : '$name • Terhubung (Auto-Sync)',
               style: TextStyle(
                 fontSize: 11,
                 color: state.isOffline ? Colors.red.shade700 : Colors.grey.shade600,
@@ -118,23 +68,7 @@ class _KitchenScreenState extends ConsumerState<KitchenScreen> {
           ],
         ),
         actions: [
-          if (widget.onOpenQrSheet != null)
-            IconButton(
-              icon: const Icon(Icons.qr_code_2_rounded),
-              tooltip: 'Daftar QR Meja (Untuk Scan HP)',
-              onPressed: widget.onOpenQrSheet,
-            ),
-          if (widget.onBackToCustomerApp != null)
-            IconButton(
-              icon: const Icon(Icons.storefront_outlined),
-              tooltip: 'Ke Aplikasi Pemesanan',
-              onPressed: widget.onBackToCustomerApp,
-            ),
-          IconButton(
-            icon: const Icon(Icons.settings_outlined),
-            tooltip: 'Pengaturan IP Backend',
-            onPressed: _showSettingsDialog,
-          ),
+          const StaffActions(),
           IconButton(
             icon: state.isLoading
                 ? const SizedBox(

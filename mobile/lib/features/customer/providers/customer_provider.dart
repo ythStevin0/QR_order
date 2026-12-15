@@ -423,23 +423,6 @@ class CustomerNotifier extends Notifier<CustomerState> {
     return updated;
   }
 
-  Future<CustomerOrderModel> completeCashPayment(
-    String orderId,
-    int tenderedAmount,
-  ) async {
-    await api.payWithCash(orderId, tenderedAmount);
-    final updated = await api.getOrderById(orderId);
-    registerConfirmedOrder(updated);
-    return updated;
-  }
-
-  Future<CustomerOrderModel> completeEdcPayment(String orderId) async {
-    await api.payWithEdc(orderId);
-    final updated = await api.getOrderById(orderId);
-    registerConfirmedOrder(updated);
-    return updated;
-  }
-
   void registerConfirmedOrder(CustomerOrderModel order) {
     final history = [
       order,

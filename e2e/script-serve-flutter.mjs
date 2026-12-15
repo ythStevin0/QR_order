@@ -139,7 +139,8 @@ const server = http.createServer((req, res) => {
         method: req.method,
         headers: {
           ...req.headers,
-          host: `${backendHost}:${backendPort}`,
+          // Preserve the browser-facing host for same-origin requests over LAN.
+          host: req.headers.host || `${backendHost}:${backendPort}`,
         },
       },
       (proxyRes) => {

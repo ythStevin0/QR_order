@@ -4,7 +4,6 @@ import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../../kitchen/providers/kitchen_provider.dart';
 import '../providers/customer_provider.dart';
 import '../widgets/qris_payment_sheet.dart';
 
@@ -31,9 +30,14 @@ class ProfileTab extends ConsumerWidget {
             child: const Text('Batal'),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               final next = controller.text.trim();
-              ref.read(kitchenProvider.notifier).updateBaseUrl(next);
+              final changed = await ApiClient().updateBaseUrl(next);
+              if (!ctx.mounted) return;
+              if (!changed) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(content: Text('URL tidak valid atau sesi staf masih aktif.')));
+                return;
+              }
               ref.read(customerProvider.notifier).loadCatalog();
               Navigator.pop(ctx);
             },

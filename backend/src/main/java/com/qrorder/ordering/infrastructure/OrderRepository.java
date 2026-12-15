@@ -16,6 +16,9 @@ import java.util.UUID;
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID> {
 
+    @Query("SELECT o.outlet.id FROM Order o WHERE o.id = :id")
+    java.util.Optional<Long> outletForOrder(@Param("id") UUID id);
+
     @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.lines LEFT JOIN FETCH o.outlet WHERE o.outlet.id = :outletId AND o.status IN :statuses ORDER BY o.createdAt ASC")
     List<Order> findKitchenQueue(
             @Param("outletId") Long outletId,
@@ -24,11 +27,10 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     List<Order> findByOutletIdOrderByCreatedAtDesc(Long outletId);
 
-    // Keyset / Cursor Pagination (Topik 13 & 18): O(log N) composite index seek
+    // Page orders in SQL. Order.lines is batch-loaded to avoid in-memory collection pagination.
     @Query("""
-        SELECT DISTINCT o FROM Order o 
-        LEFT JOIN FETCH o.lines 
-        WHERE o.outlet.id = :outletId 
+        SELECT o FROM Order o
+        WHERE o.outlet.id = :outletId
         ORDER BY o.createdAt DESC, o.id DESC
     """)
     List<Order> findFirstKeysetPage(
@@ -37,9 +39,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     );
 
     @Query("""
-        SELECT DISTINCT o FROM Order o 
-        LEFT JOIN FETCH o.lines 
-        WHERE o.outlet.id = :outletId 
+        SELECT o FROM Order o
+        WHERE o.outlet.id = :outletId
           AND (o.createdAt < :cursorCreatedAt OR (o.createdAt = :cursorCreatedAt AND o.id < :cursorId))
         ORDER BY o.createdAt DESC, o.id DESC
     """)

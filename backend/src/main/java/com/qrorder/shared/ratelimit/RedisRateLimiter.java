@@ -1,64 +1,52 @@
 package com.qrorder.shared.ratelimit;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
-/**
- * Distributed Rate Limiter & Throttler (Topik 1 & 21, PRD §15).
- * Implements a sliding window rate limiter backed by Redis.
- * Includes automatic in-memory fallback for high availability.
- */
 @Component
 public class RedisRateLimiter {
+    // One atomic operation prevents a counter from surviving without a TTL.
+    private static final DefaultRedisScript<Long> INCREMENT = new DefaultRedisScript<>("""
+            local count = redis.call('INCR', KEYS[1])
+            if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+            return count
+            """, Long.class);
 
-    private static final Logger log = LoggerFactory.getLogger(RedisRateLimiter.class);
-    private final RedisTemplate<String, Object> redisTemplate;
+    private record Window(long until, int count) {}
+    private final Map<String, Window> local = new HashMap<>();
+    private final RedisTemplate<String, Object> redis;
 
-    // In-memory fallback map if Redis is temporarily unreachable
-    private final ConcurrentHashMap<String, AtomicInteger> localFallbackMap = new ConcurrentHashMap<>();
-
-    public RedisRateLimiter(RedisTemplate<String, Object> redisTemplate) {
-        this.redisTemplate = redisTemplate;
+    public RedisRateLimiter(RedisTemplate<String, Object> redis) {
+        this.redis = redis;
     }
 
-    /**
-     * Checks if a request identified by key is within the rate limit.
-     *
-     * @param key           Identifier (e.g. "order_rate:192.168.1.1" or "auth:kitchen1")
-     * @param maxRequests   Maximum allowed requests in the time window
-     * @param windowSeconds Window length in seconds
-     * @return true if allowed, false if rate limit exceeded
-     */
     public boolean isAllowed(String key, int maxRequests, int windowSeconds) {
-        String redisKey = "ratelimit:" + key;
         try {
-            Long count = redisTemplate.opsForValue().increment(redisKey);
-            if (count != null && count == 1) {
-                redisTemplate.expire(redisKey, windowSeconds, TimeUnit.SECONDS);
-            }
-            if (count != null && count > maxRequests) {
-                log.warn("Rate limit exceeded for key={}, count={}, max={}", key, count, maxRequests);
-                return false;
-            }
-            return true;
-        } catch (Exception e) {
-            log.warn("Redis rate limiter unavailable, applying fallback check [{}]: {}", key, e.getMessage());
-            return checkLocalFallback(key, maxRequests);
+            Long count = redis.execute(INCREMENT, List.of("ratelimit:" + key), windowSeconds);
+            if (count != null) return count <= maxRequests;
+        } catch (org.springframework.dao.DataAccessException unavailable) {
+            // Keep enforcing a bounded local window during Redis outages.
         }
+        return checkLocal(key, maxRequests, windowSeconds);
     }
 
-    private boolean checkLocalFallback(String key, int maxRequests) {
-        AtomicInteger counter = localFallbackMap.computeIfAbsent(key, k -> new AtomicInteger(0));
-        int val = counter.incrementAndGet();
-        if (val > maxRequests) {
-            return false;
+    private synchronized boolean checkLocal(String key, int max, int seconds) {
+        long now = System.currentTimeMillis();
+        Window window = local.get(key);
+        if (window == null || window.until() <= now) {
+            if (local.size() >= 10000) {
+                local.values().removeIf(value -> value.until() <= now);
+                if (local.size() >= 10000) return false;
+            }
+            window = new Window(now + seconds * 1000L, 0);
         }
+        if (window.count() >= max) return false;
+        local.put(key, new Window(window.until(), window.count() + 1));
         return true;
     }
 }

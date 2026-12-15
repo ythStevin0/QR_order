@@ -58,7 +58,7 @@ spring:
 # Security — JWT (Topik 14, 24, 29)
 app:
   jwt:
-    secret: ${JWT_SECRET:change-me-in-production-this-is-only-for-dev}
+    secret: ${JWT_SECRET:}
     expiration-ms: ${JWT_EXPIRATION:3600000}   # 1 hour
     refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION:86400000}  # 24 hours
 
@@ -92,6 +92,7 @@ logging:
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-}|outlet:%X{outletId:-}|order:%X{orderId:-}] %logger{36} - %msg%n"
   level:
+    org.springframework.web: INFO
     com.qrorder: DEBUG
     org.springframework.security: INFO
     org.flywaydb: INFO
