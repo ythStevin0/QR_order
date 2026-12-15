@@ -8,11 +8,9 @@ import com.qrorder.catalog.infrastructure.MenuItemRepository;
 import com.qrorder.ordering.api.dto.CreateOrderRequest;
 import com.qrorder.ordering.api.dto.OrderItemRequest;
 import com.qrorder.ordering.api.dto.OrderResponse;
-import com.qrorder.ordering.domain.DailyCounter;
 import com.qrorder.ordering.domain.Order;
 import com.qrorder.ordering.domain.OrderStatus;
 import com.qrorder.ordering.domain.OrderType;
-import com.qrorder.ordering.infrastructure.DailyCounterRepository;
 import com.qrorder.ordering.infrastructure.OrderRepository;
 import com.qrorder.outlet.domain.Outlet;
 import com.qrorder.outlet.infrastructure.OutletRepository;
@@ -30,7 +28,6 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
