@@ -57,7 +57,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
     public ProblemDetail handleForbidden() {
-        return buildProblem(HttpStatus.FORBIDDEN, "Forbidden", "Access denied for this outlet", "forbidden");
+        return buildProblem(HttpStatus.FORBIDDEN, "Forbidden", "Access denied", "forbidden");
     }
 
     @ExceptionHandler(UnauthorizedException.class)
@@ -101,6 +101,22 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleIllegalState(IllegalStateException ex) {
         log.warn("Illegal state operation [traceId={}]: {}", getTraceId(), ex.getMessage());
         return buildProblem(HttpStatus.BAD_REQUEST, "Invalid Operation", ex.getMessage(), "invalid-state");
+    }
+
+    @ExceptionHandler(com.qrorder.payment.infrastructure.QrisGateway.Unavailable.class)
+    public ProblemDetail gatewayUnavailable() {
+        return buildProblem(HttpStatus.SERVICE_UNAVAILABLE, "Payment pending verification",
+                "Status QRIS belum dapat dipastikan. Periksa pesanan ini sebelum membayar lagi.", "payment-pending");
+    }
+
+    @ExceptionHandler(com.qrorder.shared.config.JsonBodyLimit.TooLarge.class)
+    public ProblemDetail tooLarge() {
+        return buildProblem(HttpStatus.PAYLOAD_TOO_LARGE, "Payload too large", "Request exceeds 64 KiB", "size");
+    }
+
+    @ExceptionHandler(com.qrorder.kitchen.application.KitchenServiceImpl.StreamLimit.class)
+    public org.springframework.http.ResponseEntity<Void> streamLimit() {
+        return org.springframework.http.ResponseEntity.status(429).header("Retry-After", "60").build();
     }
 
     @ExceptionHandler(Exception.class)

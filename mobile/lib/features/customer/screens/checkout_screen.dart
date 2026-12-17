@@ -94,6 +94,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
 
       if (!mounted) return;
       if (paidOrder != null) {
+        api.finishCheckout();
         notifier.registerConfirmedOrder(paidOrder);
         await _showOrderDoneDialog(paidOrder);
       } else {

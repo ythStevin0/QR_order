@@ -75,6 +75,7 @@ class OrderServiceTest {
         outlet.setOpen(true);
 
         menuItem = new MenuItem(outlet, "Mie Pedas", "Makanan", 20_000L);
+        org.springframework.test.util.ReflectionTestUtils.setField(menuItem, "id", 1L);
         menuItem.setAvailable(true);
 
         table = new DiningTable(outlet, "10");
@@ -86,7 +87,7 @@ class OrderServiceTest {
     void createDineInOrderSuccess() {
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));
         when(diningTableRepository.findByOutletIdAndTableNumber(1L, "10")).thenReturn(Optional.of(table));
-        when(menuItemRepository.findById(1L)).thenReturn(Optional.of(menuItem));
+        when(menuItemRepository.findAllById(List.of(1L))).thenReturn(List.of(menuItem));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateOrderRequest request = new CreateOrderRequest(
@@ -98,7 +99,7 @@ class OrderServiceTest {
                 List.of(new OrderItemRequest(1L, 2, "Level 2"))
         );
 
-        OrderResponse response = orderService.createOrder(request, null);
+        OrderResponse response = orderService.createOrder(request, "test-idempotency-key", "hash");
 
         assertNotNull(response);
         assertEquals(OrderStatus.PENDING_PAYMENT, response.status());
@@ -117,7 +118,7 @@ class OrderServiceTest {
     @DisplayName("createOrder: Successfully creates TAKE_AWAY order (queue number assigned upon payment)")
     void createTakeAwayOrderSuccess() {
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));
-        when(menuItemRepository.findById(1L)).thenReturn(Optional.of(menuItem));
+        when(menuItemRepository.findAllById(List.of(1L))).thenReturn(List.of(menuItem));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CreateOrderRequest request = new CreateOrderRequest(
@@ -129,7 +130,7 @@ class OrderServiceTest {
                 List.of(new OrderItemRequest(1L, 1, null))
         );
 
-        OrderResponse response = orderService.createOrder(request, null);
+        OrderResponse response = orderService.createOrder(request, "test-idempotency-key", "hash");
 
         assertNotNull(response);
         assertEquals(OrderType.TAKE_AWAY, response.orderType());
@@ -145,7 +146,7 @@ class OrderServiceTest {
 
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));
         when(diningTableRepository.findByOutletIdAndTableNumber(1L, "10")).thenReturn(Optional.of(table));
-        when(menuItemRepository.findById(1L)).thenReturn(Optional.of(menuItem));
+        when(menuItemRepository.findAllById(List.of(1L))).thenReturn(List.of(menuItem));
 
         CreateOrderRequest request = new CreateOrderRequest(
                 1L,
@@ -156,7 +157,7 @@ class OrderServiceTest {
                 List.of(new OrderItemRequest(1L, 1, null))
         );
 
-        assertThrows(BadRequestException.class, () -> orderService.createOrder(request, null));
+        assertThrows(BadRequestException.class, () -> orderService.createOrder(request, "test-idempotency-key", "hash"));
         verify(orderRepository, never()).save(any());
     }
 
@@ -178,7 +179,7 @@ class OrderServiceTest {
         OrderResponse cachedResponse = OrderResponse.from(order);
 
         String json = objectMapper.writeValueAsString(cachedResponse);
-        String requestJson = objectMapper.writeValueAsString(request);
+        String requestJson = "hash:" + objectMapper.writeValueAsString(request);
         String hash = java.util.HexFormat.of().formatHex(
                 java.security.MessageDigest.getInstance("SHA-256").digest(requestJson.getBytes(java.nio.charset.StandardCharsets.UTF_8))
         );
@@ -186,7 +187,7 @@ class OrderServiceTest {
         IdempotencyKey keyRecord = new IdempotencyKey("idem-key-123", hash, json, 201, Instant.now().plusSeconds(3600));
         when(idempotencyKeyRepository.findById("idem-key-123")).thenReturn(Optional.of(keyRecord));
 
-        OrderResponse result = orderService.createOrder(request, "idem-key-123");
+        OrderResponse result = orderService.createOrder(request, "idem-key-123", "hash");
 
         assertNotNull(result);
         assertEquals(order.getId(), result.id());
@@ -208,7 +209,7 @@ class OrderServiceTest {
         IdempotencyKey mismatchedKey = new IdempotencyKey("idem-key-123", "different-hash-value", "{}", 201, Instant.now().plusSeconds(3600));
         when(idempotencyKeyRepository.findById("idem-key-123")).thenReturn(Optional.of(mismatchedKey));
 
-        assertThrows(IdempotencyConflictException.class, () -> orderService.createOrder(request, "idem-key-123"));
+        assertThrows(IdempotencyConflictException.class, () -> orderService.createOrder(request, "idem-key-123", "hash"));
         verify(orderRepository, never()).save(any());
     }
 }

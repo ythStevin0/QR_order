@@ -3,7 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { X, Clock, QrCode, Sparkles, AlertTriangle } from 'lucide-react';
 import type { PaymentResponse, OrderResponse } from '../types/api';
 import { formatRupiah } from '../utils/format';
-import { api } from '../api/client';
+import { api, isUsingMock } from '../api/client';
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -47,7 +47,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     const unsubscribe = api.subscribeOrderStatus(
       order.id,
       (updatedOrder) => {
-        if (updatedOrder.status === 'PAID') {
+        if (updatedOrder.status !== 'PENDING_PAYMENT') {
           onPaymentSuccess(updatedOrder);
         }
       },
@@ -71,7 +71,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     try {
       setIsSimulating(true);
       setSimError(null);
-      await api.simulatePaymentWebhook(payment.reference);
+      await api.simulatePaymentWebhook(order.id, payment.reference);
       // Wait for SSE broadcast, or fetch order status directly as backup
       setTimeout(async () => {
         try {
@@ -123,12 +123,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           ) : (
             <>
               <div className="p-2 bg-white rounded-xl shadow-xs">
-                <QRCodeSVG
+                {payment.qrImageUrl ? (
+                  <img src={payment.qrImageUrl} width={190} height={190} alt="QRIS Midtrans" referrerPolicy="no-referrer" />
+                ) : payment.qrString && <QRCodeSVG
                   value={payment.qrString}
                   size={190}
                   level="M"
                   includeMargin={false}
-                />
+                />}
               </div>
               <p className="text-[11px] text-stone-400 mt-2 font-mono">
                 Ref: {payment.reference}
@@ -153,7 +155,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         </p>
 
         {/* Dev Mode Simulation Button */}
-        <div className="pt-3 border-t border-stone-100">
+        {(payment.simulation || isUsingMock()) && <div className="pt-3 border-t border-stone-100">
           <button
             onClick={handleSimulatePayment}
             disabled={isSimulating || isExpired}
@@ -174,7 +176,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           {simError && (
             <p className="text-[11px] text-red-500 mt-1.5">{simError}</p>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

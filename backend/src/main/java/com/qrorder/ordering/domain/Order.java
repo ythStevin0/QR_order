@@ -25,6 +25,14 @@ public class Order {
     @Column(columnDefinition = "uuid")
     private UUID id;
 
+    @Column(name = "guest_token_hash", length = 64, updatable = false)
+    private String guestTokenHash;
+
+    public void bindGuest(String hash) {
+        if (guestTokenHash != null) throw new IllegalStateException("Order already bound");
+        guestTokenHash = hash;
+    }
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "outlet_id", nullable = false)
     private Outlet outlet;

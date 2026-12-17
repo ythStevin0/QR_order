@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 @Component
-@Profile("(default | local) & !prod")
+@Profile("local")
 public class LocalCashierSeeder implements ApplicationRunner {
     private final JdbcTemplate jdbc;
 

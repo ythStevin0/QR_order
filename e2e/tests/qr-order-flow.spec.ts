@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 const ARTIFACT_SCREENSHOT_DIR = path.resolve('test-results/screenshots');
@@ -269,6 +270,7 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
 
   test('Cashier confirms a guest order, restores the session and signs out', async ({page, request}) => {
     const response = await request.post('http://127.0.0.1:3001/api/v1/orders', {
+      headers: { 'X-Order-Token': randomBytes(32).toString('hex'), 'Idempotency-Key': randomBytes(32).toString('hex') },
       data: {outletId: 1, orderType: 'TAKE_AWAY', customerName: 'PW_Cashier',
         items: [{menuItemId: 3, quantity: 1}]},
     });

@@ -417,7 +417,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
     String orderId,
     String reference,
   ) async {
-    await api.simulateQrisWebhook(reference);
+    await api.simulateQrisWebhook(orderId, reference);
     final updated = await api.getOrderById(orderId);
     registerConfirmedOrder(updated);
     return updated;

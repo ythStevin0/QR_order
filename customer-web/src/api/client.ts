@@ -7,17 +7,22 @@ import type {
   WebResponse,
 } from '../types/api';
 import { mockApi } from './mockData';
+import { randomSecret } from '../utils/format';
+
+// One secret per checkout. Never place credentials in the URL or an SSE query string.
+let pending: { body: string; key: string; token: string } | undefined;
+function guestHeaders(orderId: string) {
+  const access = JSON.parse(sessionStorage.getItem('qr_order_access') ?? 'null');
+  if (!access || access.id !== orderId) throw new Error('Sesi pesanan tidak tersedia.');
+  return { 'X-Order-Token': access.token as string };
+}
 
 const BASE_URL = '/api/v1';
 
-let isMockMode = false;
+const isMockMode = import.meta.env.DEV && import.meta.env.VITE_DEMO === 'true';
 
 export function isUsingMock(): boolean {
   return isMockMode;
-}
-
-export function setUsingMock(value: boolean): void {
-  isMockMode = value;
 }
 
 class ApiHttpError extends Error {
@@ -31,64 +36,26 @@ class ApiHttpError extends Error {
 
 async function fetchJson<T>(
   url: string,
-  options?: RequestInit,
-  allowMockOn5xx = false
+  options?: RequestInit
 ): Promise<T> {
-  if (isMockMode) {
-    throw new Error('FORCE_MOCK');
+  if (isMockMode) throw new Error('FORCE_MOCK');
+  const response = await fetch(url, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...options?.headers },
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new ApiHttpError(response.status, error.detail || error.message || 'HTTP ' + response.status);
   }
-
-  try {
-    const response = await fetch(url, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...options?.headers,
-      },
-    });
-
-    if (!response.ok) {
-      let errorMsg = `HTTP Error ${response.status}: ${response.statusText}`;
-      try {
-        const errBody = await response.json();
-        if (errBody.detail) {
-          errorMsg = errBody.detail;
-        } else if (errBody.message) {
-          errorMsg = errBody.message;
-        }
-      } catch {
-        // fallback
-      }
-      throw new ApiHttpError(response.status, errorMsg);
-    }
-
-    const result: WebResponse<T> = await response.json();
-    return result.data;
-  } catch (err: any) {
-    if (err instanceof ApiHttpError) {
-      if (err.status >= 400 && err.status < 500) {
-        throw err;
-      }
-      if (allowMockOn5xx && err.status >= 500) {
-        console.warn(`[API] Backend unavailable (${err.message}). Activating Demo/Mock Mode.`);
-        isMockMode = true;
-      }
-      throw err;
-    }
-
-    // Network failure / ECONNREFUSED
-    console.warn(`[API] Network error (${err.message}). Activating Demo/Mock Mode.`);
-    isMockMode = true;
-    throw err;
-  }
+  const result: WebResponse<T> = await response.json();
+  return result.data;
 }
 
 export const api = {
   // 1. Context APIs
   async getOutletContext(outletId: number): Promise<TableContext> {
     try {
-      return await fetchJson<TableContext>(`${BASE_URL}/outlets/${outletId}`, undefined, true);
+      return await fetchJson<TableContext>(`${BASE_URL}/outlets/${outletId}`);
     } catch (err) {
       if (isMockMode) return mockApi.getOutletContext(outletId);
       throw err;
@@ -98,9 +65,7 @@ export const api = {
   async getTableContext(outletId: number, tableNumber: string): Promise<TableContext> {
     try {
       return await fetchJson<TableContext>(
-        `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`,
-        undefined,
-        true
+        `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`
       );
     } catch (err) {
       if (isMockMode) return mockApi.getTableContext(outletId, tableNumber);
@@ -111,7 +76,7 @@ export const api = {
   // 2. Menu Catalog
   async getActiveMenu(outletId: number): Promise<MenuItem[]> {
     try {
-      return await fetchJson<MenuItem[]>(`${BASE_URL}/outlets/${outletId}/menu`, undefined, true);
+      return await fetchJson<MenuItem[]>(`${BASE_URL}/outlets/${outletId}/menu`);
     } catch (err) {
       if (isMockMode) return mockApi.getActiveMenu(outletId);
       throw err;
@@ -119,22 +84,31 @@ export const api = {
   },
 
   // 3. Ordering
-  async createOrder(request: CreateOrderRequest, idempotencyKey: string): Promise<OrderResponse> {
+  async createOrder(request: CreateOrderRequest): Promise<OrderResponse> {
     try {
-      return await fetchJson<OrderResponse>(`${BASE_URL}/orders`, {
+      const body = JSON.stringify(request);
+      if (pending?.body !== body) pending = { body, key: randomSecret(), token: randomSecret() };
+      const { key, token } = pending;
+      const order = await fetchJson<OrderResponse>(BASE_URL + '/orders', {
         method: 'POST',
-        headers: { 'Idempotency-Key': idempotencyKey },
-        body: JSON.stringify(request),
+        headers: { 'Idempotency-Key': key, 'X-Order-Token': token },
+        body,
       });
+      sessionStorage.setItem('qr_order_access', JSON.stringify({ id: order.id, token }));
+      return order;
     } catch (err) {
       if (isMockMode) return mockApi.createOrder(request);
       throw err;
     }
   },
 
+  finishCheckout() {
+    pending = undefined;
+  },
+
   async getOrderById(orderId: string): Promise<OrderResponse> {
     try {
-      return await fetchJson<OrderResponse>(`${BASE_URL}/orders/${orderId}`);
+      return await fetchJson<OrderResponse>(`${BASE_URL}/orders/${orderId}`, { headers: guestHeaders(orderId) });
     } catch (err) {
       if (isMockMode) return mockApi.getOrderById(orderId);
       throw err;
@@ -146,6 +120,7 @@ export const api = {
     try {
       return await fetchJson<PaymentResponse>(`${BASE_URL}/orders/${orderId}/payment`, {
         method: 'POST',
+        headers: guestHeaders(orderId),
         body: JSON.stringify({ provider }),
       });
     } catch (err) {
@@ -154,34 +129,14 @@ export const api = {
     }
   },
 
-  // 5. Dev Sandbox Webhook simulation
-  async simulatePaymentWebhook(reference: string): Promise<void> {
-    try {
-      if (isMockMode) {
-        mockApi.simulatePaymentWebhook(reference);
-        return;
-      }
-
-      const response = await fetch(`${BASE_URL}/payments/webhook`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          reference,
-          transactionStatus: 'settlement',
-          signatureKey: 'simulated-dev-signature',
-        }),
-      });
-
-      if (!response.ok) {
-        throw new ApiHttpError(response.status, `Webhook failed (${response.status})`);
-      }
-    } catch (err) {
-      if (isMockMode) {
-        mockApi.simulatePaymentWebhook(reference);
-        return;
-      }
-      throw err;
-    }
+  async simulatePaymentWebhook(orderId: string, reference: string): Promise<void> {
+    if (isMockMode) return mockApi.simulatePaymentWebhook(reference);
+    const response = await fetch(BASE_URL + '/orders/' + orderId + '/payment/simulate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...guestHeaders(orderId) },
+      body: JSON.stringify({ reference }),
+    });
+    if (!response.ok) throw new ApiHttpError(response.status, 'Simulasi ditolak');
   },
 
   // 6. SSE Real-time Order Stream
@@ -194,44 +149,46 @@ export const api = {
       return mockApi.subscribeOrderStatus(orderId, onStatusUpdate);
     }
 
-    let fallbackUnsubscribe: (() => void) | null = null;
-    try {
-      const sseUrl = `${BASE_URL}/orders/${orderId}/stream`;
-      const eventSource = new EventSource(sseUrl);
-
-      const handleSsePayload = (event: MessageEvent) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload && Array.isArray(payload.items)) {
-            onStatusUpdate(payload as OrderResponse);
-          } else {
-            // Backend KitchenServiceImpl sends { orderId, status } on STATUS_CHANGE
-            api.getOrderById(orderId)
-              .then(onStatusUpdate)
-              .catch((err) => console.error('Failed to refresh order after SSE event', err));
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    const connect = async () => {
+      let reader: ReadableStreamDefaultReader<string> | undefined;
+      try {
+        const response = await fetch(BASE_URL + '/orders/' + orderId + '/stream', {
+          headers: { Accept: 'text/event-stream', ...guestHeaders(orderId) },
+          signal,
+        });
+        if (!response.ok || !response.body) {
+          onError?.(new Event('error'));
+          if (response.status === 401 || response.status === 403) return;
+          timer = setTimeout(connect, response.status === 429 ? 60000 : 5000);
+          return;
+        }
+        reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += value;
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+          if (frames.some(frame => /^event:\s*(INIT|STATUS_CHANGE|status)\s*$/m.test(frame))) {
+            const order = await api.getOrderById(orderId);
+            if (!signal.aborted) onStatusUpdate(order);
           }
-        } catch (err) {
-          console.error('Failed to parse SSE order event payload', err);
         }
-      };
-
-      eventSource.addEventListener('STATUS_CHANGE', handleSsePayload);
-      eventSource.addEventListener('status', handleSsePayload);
-
-      eventSource.onerror = (err) => {
-        console.warn('[SSE] Backend SSE error', err);
-        if (onError) onError(err);
-        if (eventSource.readyState === EventSource.CLOSED && isMockMode) {
-          fallbackUnsubscribe = mockApi.subscribeOrderStatus(orderId, onStatusUpdate);
-        }
-      };
-
-      return () => {
-        eventSource.close();
-        if (fallbackUnsubscribe) fallbackUnsubscribe();
-      };
-    } catch {
-      return mockApi.subscribeOrderStatus(orderId, onStatusUpdate);
-    }
+      } catch {
+        if (!signal.aborted) onError?.(new Event('error'));
+      } finally {
+        await reader?.cancel().catch(() => {});
+      }
+      if (!signal.aborted) timer = setTimeout(connect, 3000);
+    };
+    void connect();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   },
 };

@@ -11,6 +11,9 @@ import com.qrorder.payment.api.dto.CreatePaymentRequest;
 import com.qrorder.payment.api.dto.PaymentResponse;
 import com.qrorder.payment.api.dto.PaymentWebhookRequest;
 import com.qrorder.payment.domain.Payment;
+import com.qrorder.payment.domain.QrisPayment;
+import com.qrorder.payment.infrastructure.QrisGateway;
+import java.util.List;
 import com.qrorder.payment.domain.PaymentProvider;
 import com.qrorder.payment.domain.PaymentStatus;
 import com.qrorder.payment.infrastructure.PaymentRepository;
@@ -57,6 +60,17 @@ class PaymentServiceTest {
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
+    @Mock QrisGateway gateway;
+
+    private QrisPayment pending(Order target, String reference) {
+        QrisPayment payment = new QrisPayment(target, PaymentProvider.MIDTRANS, reference,
+                target.getTotal(), java.time.Instant.now().plusSeconds(60), null, null, null);
+        when(paymentRepository.orderForReference(reference)).thenReturn(Optional.of(target.getId()));
+        when(orderRepository.lockForPayment(target.getId())).thenReturn(Optional.of(target));
+        when(paymentRepository.findByReference(reference)).thenReturn(Optional.of(payment));
+        return payment;
+    }
+
     @InjectMocks
     private PaymentServiceImpl paymentService;
 
@@ -76,9 +90,9 @@ class PaymentServiceTest {
     @Test
     @DisplayName("createPayment: Successfully creates QRIS payment for pending order")
     void createPaymentSuccess() {
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
-        when(paymentRepository.findByOrderId(order.getId())).thenReturn(Optional.empty());
-        when(paymentRepository.save(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
+        when(gateway.local()).thenReturn(true);
+        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         PaymentResponse response = paymentService.createPayment(order.getId(), new CreatePaymentRequest(PaymentProvider.MIDTRANS));
 
@@ -88,16 +102,16 @@ class PaymentServiceTest {
         assertEquals(PaymentStatus.PENDING, response.status());
         assertNotNull(response.reference());
         assertNotNull(response.qrString());
-        assertTrue(response.qrString().contains("ID.CO.QRIS"));
+        assertTrue(response.qrString().contains("DEMO ONLY"));
 
-        verify(paymentRepository, times(1)).save(any(Payment.class));
+        verify(paymentRepository, times(1)).saveAndFlush(any(Payment.class));
     }
 
     @Test
     @DisplayName("createPayment: Throws BadRequestException when order is already PAID")
     void createPaymentAlreadyPaidThrows() {
         order.transitionTo(OrderStatus.PAID, "TEST");
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
 
         assertThrows(BadRequestException.class, () ->
                 paymentService.createPayment(order.getId(), new CreatePaymentRequest(PaymentProvider.MIDTRANS))
@@ -108,11 +122,13 @@ class PaymentServiceTest {
     @Test
     @DisplayName("processWebhook: Successfully marks payment PAID, transitions order, saves outbox, and publishes event")
     void processWebhookSettlementSuccess() {
-        Payment payment = new Payment(order, PaymentProvider.MIDTRANS, "REF-12345", order.getTotal(), null);
-        when(paymentRepository.findByReference("REF-12345")).thenReturn(Optional.of(payment));
+        Payment payment = pending(order, "REF-12345");
 
-        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-12345", "settlement", "sig-abc");
+        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-12345", "200", String.valueOf(payment.getAmount()), "signature");
 
+        if (payment.getStatus() == PaymentStatus.PENDING) {
+            when(gateway.status(payment.getReference(), payment.getAmount())).thenReturn(QrisGateway.Result.SETTLED);
+        }
         paymentService.processWebhook(webhookRequest);
 
         assertEquals(PaymentStatus.PAID, payment.getStatus());
@@ -127,12 +143,14 @@ class PaymentServiceTest {
     @Test
     @DisplayName("processWebhook: Idempotent - ignores duplicate callback when already PAID")
     void processWebhookDuplicateIgnored() {
-        Payment payment = new Payment(order, PaymentProvider.MIDTRANS, "REF-12345", order.getTotal(), null);
+        Payment payment = pending(order, "REF-12345");
         payment.markPaid("{}");
-        when(paymentRepository.findByReference("REF-12345")).thenReturn(Optional.of(payment));
 
-        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-12345", "settlement", "sig-abc");
+        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-12345", "200", String.valueOf(payment.getAmount()), "signature");
 
+        if (payment.getStatus() == PaymentStatus.PENDING) {
+            when(gateway.status(payment.getReference(), payment.getAmount())).thenReturn(QrisGateway.Result.SETTLED);
+        }
         paymentService.processWebhook(webhookRequest);
 
         // Should not transition or publish again
@@ -147,14 +165,16 @@ class PaymentServiceTest {
         takeawayOrder.addLine(1L, "Mie Pedas", 15_000L, 1, null);
         takeawayOrder.calculateTotals(1000, 500);
 
-        Payment payment = new Payment(takeawayOrder, PaymentProvider.MIDTRANS, "REF-TAKEAWAY-1", takeawayOrder.getTotal(), null);
-        when(paymentRepository.findByReference("REF-TAKEAWAY-1")).thenReturn(Optional.of(payment));
+        Payment payment = pending(takeawayOrder, "REF-TAKEAWAY-1");
 
         com.qrorder.ordering.domain.DailyCounter counter = new com.qrorder.ordering.domain.DailyCounter(outlet.getId(), java.time.LocalDate.now());
         when(dailyCounterRepository.findByOutletIdAndCounterDateWithLock(eq(outlet.getId()), any(java.time.LocalDate.class)))
                 .thenReturn(Optional.of(counter));
 
-        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-TAKEAWAY-1", "settlement", "sig-123");
+        PaymentWebhookRequest webhookRequest = new PaymentWebhookRequest("REF-TAKEAWAY-1", "200", String.valueOf(payment.getAmount()), "signature");
+        if (payment.getStatus() == PaymentStatus.PENDING) {
+            when(gateway.status(payment.getReference(), payment.getAmount())).thenReturn(QrisGateway.Result.SETTLED);
+        }
         paymentService.processWebhook(webhookRequest);
 
         assertEquals(OrderStatus.PAID, takeawayOrder.getStatus());
@@ -165,7 +185,7 @@ class PaymentServiceTest {
     @Test
     @DisplayName("payWithCash: successfully processes cash and calculates change")
     void payWithCashSuccess() {
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
         when(paymentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         com.qrorder.payment.api.dto.PayCashRequest request = new com.qrorder.payment.api.dto.PayCashRequest(10L, 50_000L);
@@ -181,7 +201,7 @@ class PaymentServiceTest {
     @Test
     @DisplayName("payWithCash: throws BadRequestException when tendered amount is insufficient")
     void payWithCashInsufficientThrowsException() {
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
 
         com.qrorder.payment.api.dto.PayCashRequest request = new com.qrorder.payment.api.dto.PayCashRequest(10L, 20_000L);
         assertThrows(BadRequestException.class, () -> paymentService.payWithCash(order.getId(), request));
@@ -190,7 +210,7 @@ class PaymentServiceTest {
     @Test
     @DisplayName("payWithEdc: successfully processes EDC card payment")
     void payWithEdcSuccess() {
-        when(orderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
         when(paymentRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         com.qrorder.payment.api.dto.PayEdcRequest request = new com.qrorder.payment.api.dto.PayEdcRequest(
@@ -202,5 +222,42 @@ class PaymentServiceTest {
         assertEquals(OrderStatus.PAID, order.getStatus());
         verify(paymentRepository, times(1)).save(any(com.qrorder.payment.domain.EdcCardPayment.class));
         verify(eventPublisher, times(1)).publishEvent(any(Object.class));
+    }
+    @Test
+    void lateExpiryNeverCancelsPaidOrder() {
+        QrisPayment payment = pending(order, "QR-old");
+        order.transitionTo(OrderStatus.PAID, "CASHIER");
+        when(gateway.status("QR-old", order.getTotal())).thenReturn(QrisGateway.Result.EXPIRED);
+        paymentService.reconcile("QR-old");
+        assertEquals(OrderStatus.PAID, order.getStatus());
+        assertEquals(PaymentStatus.EXPIRED, payment.getStatus());
+        verifyNoInteractions(eventPublisher, outboxEventRepository);
+    }
+
+    @Test
+    void counterRejectsUnresolvedProviderPayment() {
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING))
+                .thenReturn(List.of(new Payment(order, PaymentProvider.MIDTRANS, "QR-live", order.getTotal(), null)));
+        assertThrows(BadRequestException.class, () -> paymentService.payWithCash(order.getId(),
+                new com.qrorder.payment.api.dto.PayCashRequest(3L, 50000L)));
+        assertEquals(OrderStatus.PENDING_PAYMENT, order.getStatus());
+        verifyNoInteractions(eventPublisher, outboxEventRepository);
+    }
+
+    @Test
+    void mismatchedAmountCannotSettle() {
+        pending(order, "QR-wrong");
+        assertThrows(BadRequestException.class, () -> paymentService.processWebhook(
+                new PaymentWebhookRequest("QR-wrong", "200", "1.00", "signature")));
+        assertEquals(OrderStatus.PENDING_PAYMENT, order.getStatus());
+        verify(gateway, never()).status(any(), anyLong());
+    }
+
+    @Test
+    void nonLocalSimulationIsForbidden() {
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> paymentService.simulate(order.getId(), "DEMO-1"));
+        verifyNoInteractions(paymentRepository, orderRepository);
     }
 }

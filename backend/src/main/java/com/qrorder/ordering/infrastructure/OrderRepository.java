@@ -16,6 +16,12 @@ import java.util.UUID;
 @Repository
 public interface OrderRepository extends JpaRepository<Order, UUID> {
 
+    boolean existsByIdAndGuestTokenHashAndCreatedAtAfter(UUID id, String hash, Instant cutoff);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT o FROM Order o WHERE o.id = :id")
+    java.util.Optional<Order> lockForPayment(@Param("id") UUID id);
+
     @Query("SELECT o.outlet.id FROM Order o WHERE o.id = :id")
     java.util.Optional<Long> outletForOrder(@Param("id") UUID id);
 

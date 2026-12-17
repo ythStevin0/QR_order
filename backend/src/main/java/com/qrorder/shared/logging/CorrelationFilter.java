@@ -40,10 +40,10 @@ public class CorrelationFilter extends OncePerRequestFilter {
 
         // Check if outletId is provided in header or param
         String outletId = request.getHeader(OUTLET_ID_HEADER);
-        if (outletId == null || outletId.isBlank()) {
+        if (outletId == null && "GET".equals(request.getMethod())) {
             outletId = request.getParameter("outletId");
         }
-        if (outletId != null && !outletId.isBlank()) {
+        if (outletId != null && outletId.matches("[0-9]{1,19}")) {
             MDC.put(OUTLET_ID_MDC_KEY, outletId);
         }
 

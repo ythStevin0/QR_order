@@ -1,5 +1,6 @@
 package com.qrorder.kitchen.api;
 
+import com.qrorder.ordering.api.GuestAccess;
 import com.qrorder.ordering.infrastructure.OrderRepository;
 import org.springframework.security.access.AccessDeniedException;
 import com.qrorder.identity.application.StaffPrincipal;
@@ -25,7 +26,10 @@ public class KitchenController {
     private final OrderRepository orders;
     private final KitchenService kitchenService;
 
-    public KitchenController(KitchenService kitchenService, OrderRepository orders) {
+    private final GuestAccess guest;
+
+    public KitchenController(GuestAccess guest, KitchenService kitchenService, OrderRepository orders) {
+        this.guest = guest;
         this.orders = orders;
         this.kitchenService = kitchenService;
     }
@@ -62,7 +66,9 @@ public class KitchenController {
     }
 
     @GetMapping(value = "/orders/{orderId}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamCustomerOrderStatus(@PathVariable UUID orderId) {
+    public SseEmitter streamCustomerOrderStatus(@PathVariable UUID orderId,
+            @RequestHeader(value = GuestAccess.HEADER, required = false) String token) {
+        guest.require(orderId, token);
         return kitchenService.registerCustomerStream(orderId);
     }
 }

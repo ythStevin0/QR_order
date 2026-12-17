@@ -18,6 +18,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.List;
+import org.springframework.core.env.Environment;
 
 @Configuration
 @EnableWebSecurity
@@ -35,7 +36,12 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, Environment environment) throws Exception {
+        boolean demo = environment.matchesProfiles("local");
+        if (!demo) {
+            http.authorizeHttpRequests(auth -> auth
+                    .requestMatchers("/api/v1/orders/{id}/payment/simulate").denyAll());
+        }
         http
             .cors(Customizer.withDefaults())
             .csrf(AbstractHttpConfigurer::disable)
@@ -49,7 +55,8 @@ public class SecurityConfig {
                         "/api/v1/outlets/{outlet}", "/api/v1/outlets/{outlet}/tables",
                         "/api/v1/outlets/{outlet}/tables/{table}", "/api/v1/outlets/{outlet}/menu", "/api/v1/orders/{id}", "/api/v1/orders/{id}/stream").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/orders",
-                        "/api/v1/orders/{id}/payment", "/api/v1/payments/webhook").permitAll()
+                        "/api/v1/orders/{id}/payment", "/api/v1/orders/{id}/payment/simulate",
+                        "/api/v1/payments/webhook").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/**").hasAnyRole("KITCHEN", "ADMIN")

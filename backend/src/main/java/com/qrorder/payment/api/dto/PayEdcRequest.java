@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Size;
  */
 public record PayEdcRequest(
         @NotBlank(message = "Bank name is required")
-        @Size(max = 50) String bankName,
+        @Size(max = 50) @Pattern(regexp = "[^\\p{Cntrl}]+") String bankName,
 
         @NotBlank(message = "Approval code is required")
         @Pattern(regexp = "[A-Za-z0-9_-]{1,50}") String approvalCode,

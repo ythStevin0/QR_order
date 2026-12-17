@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
 
 class ApiConstants {
-  static const String _envApiBaseUrl =
-      String.fromEnvironment('API_BASE_URL', defaultValue: '');
+  static const String _envApiBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: '',
+  );
 
   /// Resolves the backend REST API base URL dynamically:
   /// - Uses `--dart-define=API_BASE_URL=...` when provided.
@@ -17,7 +19,7 @@ class ApiConstants {
     if (kIsWeb) {
       final uri = Uri.base;
       final host = uri.host.isEmpty ? 'localhost' : uri.host;
-      if (uri.port == 3001 || uri.port == 5173) {
+      if (uri.scheme == 'https' || uri.port == 3001 || uri.port == 5173) {
         return '${uri.origin}/api/v1';
       }
       final scheme = uri.scheme == 'https' ? 'https' : 'http';

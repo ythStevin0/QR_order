@@ -20,22 +20,29 @@ public class OrderController {
 
     private final OrderService orderService;
 
-    public OrderController(OrderService orderService) {
+    private final GuestAccess guest;
+
+    public OrderController(GuestAccess guest, OrderService orderService) {
+        this.guest = guest;
         this.orderService = orderService;
     }
 
     @PostMapping
     public ResponseEntity<WebResponse<OrderResponse>> createOrder(
+            @RequestHeader(value = GuestAccess.HEADER, required = false) String token,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody @Valid CreateOrderRequest request
     ) {
-        OrderResponse response = orderService.createOrder(request, idempotencyKey);
+        GuestAccess.validateKey(idempotencyKey);
+        OrderResponse response = orderService.createOrder(request, idempotencyKey, GuestAccess.digest(token));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(WebResponse.success(response, "Order created successfully"));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<WebResponse<OrderResponse>> getOrderById(@PathVariable UUID id) {
+    public ResponseEntity<WebResponse<OrderResponse>> getOrderById(@PathVariable UUID id,
+            @RequestHeader(value = GuestAccess.HEADER, required = false) String token) {
+        guest.require(id, token);
         OrderResponse response = orderService.getOrderById(id);
         return ResponseEntity.ok(WebResponse.success(response));
     }

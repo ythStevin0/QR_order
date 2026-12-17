@@ -16,7 +16,9 @@ public record PaymentResponse(
         long amount,
         String qrString,
         Instant expiresAt,
-        Instant paidAt
+        Instant paidAt,
+        String qrImageUrl,
+        boolean simulation
 ) {
     public static PaymentResponse from(Payment payment, String qrString) {
         return new PaymentResponse(
@@ -28,7 +30,9 @@ public record PaymentResponse(
                 payment.getAmount(),
                 qrString,
                 payment.getExpiresAt(),
-                payment.getPaidAt()
+                payment.getPaidAt(),
+                payment instanceof com.qrorder.payment.domain.QrisPayment qr ? qr.getInvoiceUrl() : null,
+                payment.getReference().startsWith("DEMO-")
         );
     }
 

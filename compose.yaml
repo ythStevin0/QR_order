@@ -6,9 +6,9 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-qrorder}
       POSTGRES_USER: ${DB_USER:-qrorder}
-      POSTGRES_PASSWORD: ${DB_PASS:-qrorder}
+      POSTGRES_PASSWORD: ${DB_PASS:?Set DB_PASS}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,9 +20,12 @@ services:
   redis:
     image: docker.io/library/redis:7-alpine
     container_name: qrorder-redis
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["sh", "-ec", 'exec redis-server --requirepass "$${REDISCLI_AUTH}"']
     restart: unless-stopped
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:

@@ -22,8 +22,9 @@ Write-Host "   http://${lanIp}:3001" -ForegroundColor Yellow
 Write-Host "   Contoh Meja 05 : http://${lanIp}:3001/?outlet=1&table=05"
 Write-Host "   Contoh TakeAway: http://${lanIp}:3001/?outlet=1&type=takeaway"
 Write-Host ""
-Write-Host "Pastikan Backend berjalan di terminal 1: cd C:\qr_order\backend; `$env:DB_PORT='5433'; mvn spring-boot:run"
+Write-Host "Pastikan Backend berjalan di terminal 1: cd C:\qr_order\backend; `$env:SPRING_PROFILES_ACTIVE='local'; `$env:DB_PORT='5433'; mvn spring-boot:run"
 Write-Host "Menjalankan server aplikasi Flutter Web + Proxy API di port 3001..." -ForegroundColor Cyan
 
 Set-Location "$PSScriptRoot\e2e"
+$env:QR_DEMO_LAN = '1'
 node script-serve-flutter.mjs

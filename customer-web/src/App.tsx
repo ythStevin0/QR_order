@@ -14,7 +14,7 @@ import type {
   PaymentResponse,
 } from './types/api';
 import { api, isUsingMock } from './api/client';
-import { generateIdempotencyKey, saveActiveOrder, getActiveOrder, clearActiveOrder } from './utils/format';
+import { saveActiveOrder, getActiveOrder, clearActiveOrder } from './utils/format';
 import { Header } from './components/Header';
 import { CategoryNav } from './components/CategoryNav';
 import { MenuItemCard } from './components/MenuItemCard';
@@ -115,7 +115,7 @@ export function App() {
     };
   }, []);
 
-  // Restore Active Order session from localStorage if present
+  // Restore Active Order session from sessionStorage if present
   useEffect(() => {
     const stored = getActiveOrder();
     if (stored) {
@@ -127,8 +127,8 @@ export function App() {
             clearActiveOrder();
           }
         })
-        .catch(() => {
-          clearActiveOrder();
+        .catch((error) => {
+          if ([401, 403, 404].includes(error.status)) clearActiveOrder();
         });
     }
   }, []);
@@ -275,7 +275,6 @@ export function App() {
       setIsSubmitting(true);
       setSubmitError(null);
 
-      const idempotencyKey = generateIdempotencyKey();
       const orderPayload = {
         outletId,
         orderType,
@@ -290,10 +289,10 @@ export function App() {
       };
 
       // 1. Create order
-      const createdOrder = await api.createOrder(orderPayload, idempotencyKey);
+      const createdOrder = await api.createOrder(orderPayload);
       setActiveOrder(createdOrder);
 
-      // Save to localStorage
+      // Save to sessionStorage
       saveActiveOrder({
         orderId: createdOrder.id,
         outletId: createdOrder.outletId,
@@ -305,6 +304,7 @@ export function App() {
 
       // 2. Request QRIS Payment
       const paymentResponse = await api.createPayment(createdOrder.id, 'MIDTRANS');
+      api.finishCheckout();
       setActivePayment(paymentResponse);
 
       // 3. Clear cart & transition modals

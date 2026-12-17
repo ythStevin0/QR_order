@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../constants/api_constants.dart';
@@ -27,6 +28,18 @@ class ApiClient {
 
     dio.interceptors.add(
       InterceptorsWrapper(
+        onRequest: (options, handler) {
+          if (!_allowsTransport(options.uri)) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                message: 'Koneksi HTTPS diperlukan untuk layanan ini.',
+              ),
+            );
+            return;
+          }
+          handler.next(options);
+        },
         onError: (error, handler) {
           final status = error.response?.statusCode;
           if ((status == 401 || status == 403) &&
@@ -50,10 +63,20 @@ class ApiClient {
     if (saved != null && _validBase(saved)) dio.options.baseUrl = saved;
   }
 
+  bool _allowsTransport(Uri uri) {
+    const localDemo = bool.fromEnvironment('LOCAL_DEMO');
+    return uri.scheme == 'https' ||
+        (uri.scheme == 'http' &&
+            (kDebugMode ||
+                localDemo ||
+                uri.host == 'localhost' ||
+                uri.host == '127.0.0.1'));
+  }
+
   bool _validBase(String url) {
     final uri = Uri.tryParse(url);
     return uri != null &&
-        ['http', 'https'].contains(uri.scheme) &&
+        _allowsTransport(uri) &&
         uri.host.isNotEmpty &&
         uri.userInfo.isEmpty &&
         !uri.hasQuery &&

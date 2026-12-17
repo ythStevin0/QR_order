@@ -29,6 +29,10 @@ public class KitchenServiceImpl implements KitchenService {
     private static final Logger log = LoggerFactory.getLogger(KitchenServiceImpl.class);
     private static final Long SSE_TIMEOUT = 300_000L; // 5 minutes
 
+    public static class StreamLimit extends RuntimeException {}
+    private final java.util.concurrent.Semaphore customerSlots = new java.util.concurrent.Semaphore(500);
+    private final java.util.concurrent.Semaphore kitchenSlots = new java.util.concurrent.Semaphore(100);
+
     private final OrderRepository orderRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final com.qrorder.shared.metrics.OrderMetricsService orderMetricsService;
@@ -101,7 +105,12 @@ public class KitchenServiceImpl implements KitchenService {
         log.info("Registering new SSE kitchen stream for outletId={}", outletId);
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT);
 
-        kitchenEmitters.computeIfAbsent(outletId, k -> new CopyOnWriteArrayList<>()).add(emitter);
+        kitchenEmitters.compute(outletId, (id, list) -> {
+            if (list == null) list = new CopyOnWriteArrayList<>();
+            if (list.size() >= 20 || !kitchenSlots.tryAcquire()) throw new StreamLimit();
+            list.add(emitter);
+            return list;
+        });
 
         emitter.onCompletion(() -> removeKitchenEmitter(outletId, emitter));
         emitter.onTimeout(() -> removeKitchenEmitter(outletId, emitter));
@@ -109,7 +118,7 @@ public class KitchenServiceImpl implements KitchenService {
 
         try {
             emitter.send(SseEmitter.event().name("INIT").data("Connected to kitchen queue stream for outlet " + outletId));
-        } catch (IOException e) {
+        } catch (IOException | IllegalStateException e) {
             log.warn("Failed to send INIT event to kitchen stream", e);
             removeKitchenEmitter(outletId, emitter);
         }
@@ -122,7 +131,12 @@ public class KitchenServiceImpl implements KitchenService {
         log.info("Registering new SSE customer stream for orderId={}", orderId);
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT);
 
-        customerEmitters.computeIfAbsent(orderId, k -> new CopyOnWriteArrayList<>()).add(emitter);
+        customerEmitters.compute(orderId, (id, list) -> {
+            if (list == null) list = new CopyOnWriteArrayList<>();
+            if (list.size() >= 4 || !customerSlots.tryAcquire()) throw new StreamLimit();
+            list.add(emitter);
+            return list;
+        });
 
         emitter.onCompletion(() -> removeCustomerEmitter(orderId, emitter));
         emitter.onTimeout(() -> removeCustomerEmitter(orderId, emitter));
@@ -130,7 +144,7 @@ public class KitchenServiceImpl implements KitchenService {
 
         try {
             emitter.send(SseEmitter.event().name("INIT").data("Connected to order status stream for order " + orderId));
-        } catch (IOException e) {
+        } catch (IOException | IllegalStateException e) {
             log.warn("Failed to send INIT event to customer stream", e);
             removeCustomerEmitter(orderId, emitter);
         }
@@ -148,7 +162,7 @@ public class KitchenServiceImpl implements KitchenService {
             for (SseEmitter emitter : emitters) {
                 try {
                     emitter.send(SseEmitter.event().name("NEW_ORDER").data(event));
-                } catch (IOException e) {
+                } catch (IOException | IllegalStateException e) {
                     removeKitchenEmitter(event.outletId(), emitter);
                 }
             }
@@ -160,7 +174,7 @@ public class KitchenServiceImpl implements KitchenService {
             for (SseEmitter emitter : customerList) {
                 try {
                     emitter.send(SseEmitter.event().name("STATUS_CHANGE").data(Map.of("status", "PAID")));
-                } catch (IOException e) {
+                } catch (IOException | IllegalStateException e) {
                     removeCustomerEmitter(event.orderId(), emitter);
                 }
             }
@@ -180,7 +194,7 @@ public class KitchenServiceImpl implements KitchenService {
                             "orderId", event.orderId(),
                             "status", event.toStatus()
                     )));
-                } catch (IOException e) {
+                } catch (IOException | IllegalStateException e) {
                     removeCustomerEmitter(event.orderId(), emitter);
                 }
             }
@@ -192,7 +206,7 @@ public class KitchenServiceImpl implements KitchenService {
             for (SseEmitter emitter : emitters) {
                 try {
                     emitter.send(SseEmitter.event().name("ORDER_UPDATED").data(event));
-                } catch (IOException e) {
+                } catch (IOException | IllegalStateException e) {
                     removeKitchenEmitter(event.outletId(), emitter);
                 }
             }
@@ -201,14 +215,14 @@ public class KitchenServiceImpl implements KitchenService {
 
     private void removeKitchenEmitter(Long outletId, SseEmitter emitter) {
         kitchenEmitters.computeIfPresent(outletId, (key, list) -> {
-            list.remove(emitter);
+            if (list.remove(emitter)) kitchenSlots.release();
             return list.isEmpty() ? null : list;
         });
     }
 
     private void removeCustomerEmitter(UUID orderId, SseEmitter emitter) {
         customerEmitters.computeIfPresent(orderId, (key, list) -> {
-            list.remove(emitter);
+            if (list.remove(emitter)) customerSlots.release();
             return list.isEmpty() ? null : list;
         });
     }

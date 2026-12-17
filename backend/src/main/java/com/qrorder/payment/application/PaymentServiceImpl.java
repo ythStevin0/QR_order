@@ -27,7 +27,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.Optional;
+import com.qrorder.payment.infrastructure.QrisGateway;
+import com.qrorder.payment.infrastructure.QrisGateway.Result;
+import org.springframework.security.access.AccessDeniedException;
+import java.math.BigDecimal;
+import java.time.ZoneId;
 import java.util.UUID;
 
 @Service
@@ -43,13 +47,16 @@ public class PaymentServiceImpl implements PaymentService {
     private final DailyCounterRepository dailyCounterRepository;
     private final OrderMetricsService orderMetricsService;
 
-    public PaymentServiceImpl(PaymentRepository paymentRepository,
+    private final QrisGateway gateway;
+
+    public PaymentServiceImpl(QrisGateway gateway, PaymentRepository paymentRepository,
                               OrderRepository orderRepository,
                               OutboxEventRepository outboxEventRepository,
                               ApplicationEventPublisher eventPublisher,
                               ObjectMapper objectMapper,
                               DailyCounterRepository dailyCounterRepository,
                               OrderMetricsService orderMetricsService) {
+        this.gateway = gateway;
         this.paymentRepository = paymentRepository;
         this.orderRepository = orderRepository;
         this.outboxEventRepository = outboxEventRepository;
@@ -59,79 +66,125 @@ public class PaymentServiceImpl implements PaymentService {
         this.orderMetricsService = orderMetricsService;
     }
 
+    private Order lockOrder(UUID id) {
+        return orderRepository.lockForPayment(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+    }
+
+    // Keep the pending payment if the provider may have accepted a timed-out charge.
+    // Never open a second payment while its outcome is unknown.
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = QrisGateway.Unavailable.class)
     public PaymentResponse createPayment(UUID orderId, CreatePaymentRequest request) {
-        log.info("Initiating payment request for orderId={} provider={}", orderId, request.provider());
-
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId));
-
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new BadRequestException("Order is in %s status and cannot accept payment".formatted(order.getStatus()));
+        Order order = lockOrder(orderId);
+        if (request.provider() != PaymentProvider.MIDTRANS || order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new BadRequestException("QRIS unavailable for this order or provider");
         }
-
-        // Reuse existing pending payment if available and not expired
-        Optional<Payment> existingPayment = paymentRepository.findByOrderId(orderId);
-        if (existingPayment.isPresent()) {
-            Payment p = existingPayment.get();
-            if (p.getStatus() == PaymentStatus.PENDING && p.getExpiresAt() != null && Instant.now().isBefore(p.getExpiresAt())) {
-                String qr = generateQrString(p.getReference());
-                return PaymentResponse.from(p, qr);
+        for (Payment pending : paymentRepository.findByOrderIdAndStatus(orderId, PaymentStatus.PENDING)) {
+            if (pending instanceof QrisPayment qr && qr.getExpiresAt() != null &&
+                    Instant.now().isBefore(qr.getExpiresAt()) &&
+                    ((gateway.local() && qr.getReference().startsWith("DEMO-")) ||
+                    (!gateway.local() && qr.getReference().startsWith("QR-") && qr.getInvoiceUrl() != null))) {
+                return PaymentResponse.from(qr, qr.getQrString());
             }
+            throw new QrisGateway.Unavailable();
         }
 
-        String reference = "QRIS-" + order.getId().toString().substring(0, 8) + "-" + System.currentTimeMillis();
+        String reference = (gateway.local() ? "DEMO-" : "QR-") + orderId.toString().replace("-", "");
         Instant expiresAt = Instant.now().plus(15, ChronoUnit.MINUTES);
-        String qrString = generateQrString(reference);
-
-        // Polymorphic QrisPayment entity
-        QrisPayment payment = new QrisPayment(
-                order,
-                request.provider(),
-                reference,
-                order.getTotal(),
-                expiresAt,
-                qrString,
-                "https://simulator.midtrans.com/qris/" + reference,
-                "ID1020000000000"
-        );
-        Payment savedPayment = paymentRepository.save(payment);
-
-        log.info("QRIS generated successfully [orderId={}, reference={}, amount={}]", orderId, reference, order.getTotal());
-
-        return PaymentResponse.from(savedPayment, qrString);
+        String qr = gateway.local() ? "DEMO ONLY " + reference : null;
+        QrisPayment payment = new QrisPayment(order, PaymentProvider.MIDTRANS, reference, order.getTotal(),
+                expiresAt, qr, null, null);
+        paymentRepository.saveAndFlush(payment);
+        if (!gateway.local()) payment.setInvoiceUrl(gateway.charge(reference, order.getTotal()));
+        return PaymentResponse.from(payment, qr);
     }
 
     @Override
     @Transactional
-    public void processWebhook(PaymentWebhookRequest webhookRequest) {
-        log.info("Processing payment webhook callback [reference={}, status={}]",
-                webhookRequest.reference(), webhookRequest.transactionStatus());
+    public void simulate(UUID orderId, String reference) {
+        if (!gateway.local() || !reference.startsWith("DEMO-")) throw new AccessDeniedException("Unavailable");
+        Order order = lockOrder(orderId);
+        Payment payment = paymentRepository.findByReference(reference)
+                .filter(p -> p instanceof QrisPayment && p.getOrder().getId().equals(orderId))
+                .orElseThrow(() -> new AccessDeniedException("Unavailable"));
+        if (payment.getExpiresAt() == null || !Instant.now().isBefore(payment.getExpiresAt())) {
+            throw new BadRequestException("Payment expired");
+        }
+        applyResult(order, payment, Result.SETTLED);
+    }
 
-        Payment payment = paymentRepository.findByReference(webhookRequest.reference())
-                .orElseThrow(() -> new ResourceNotFoundException("Payment reference not found: " + webhookRequest.reference()));
+    @Override
+    @Transactional
+    public void processWebhook(PaymentWebhookRequest notification) {
+        gateway.authenticate(notification);
+        updateFromProvider(notification.reference(), new BigDecimal(notification.grossAmount()));
+    }
 
-        // Idempotency: Ignore duplicate webhook if already marked PAID
-        if (payment.getStatus() == PaymentStatus.PAID) {
-            log.info("Duplicate webhook callback received for already PAID reference={}", webhookRequest.reference());
+    @Override
+    @Transactional
+    public void reconcile(String reference) {
+        updateFromProvider(reference, null);
+    }
+
+    private void updateFromProvider(String reference, BigDecimal notifiedAmount) {
+        UUID id = paymentRepository.orderForReference(reference)
+                .orElseThrow(() -> new ResourceNotFoundException("Unknown payment"));
+        // All payment paths take the order lock before loading a payment entity.
+        Order order = lockOrder(id);
+        Payment payment = paymentRepository.findByReference(reference).orElseThrow();
+        if (!(payment instanceof QrisPayment) || payment.getProvider() != PaymentProvider.MIDTRANS ||
+                payment.getAmount() != order.getTotal() ||
+                (notifiedAmount != null && notifiedAmount.compareTo(BigDecimal.valueOf(payment.getAmount())) != 0)) {
+            throw new BadRequestException("Payment mismatch");
+        }
+        if (payment.getStatus() != PaymentStatus.PENDING) return;
+        if (gateway.local()) {
+            if (notifiedAmount == null && reference.startsWith("DEMO-") &&
+                    !payment.getExpiresAt().isAfter(Instant.now())) {
+                applyResult(order, payment, Result.EXPIRED);
+            }
             return;
         }
+        applyResult(order, payment, gateway.status(reference, payment.getAmount()));
+    }
 
-        String status = webhookRequest.transactionStatus().toLowerCase();
-        Order order = payment.getOrder();
-
-        if (status.equals("settlement") || status.equals("capture") || status.equals("paid")) {
-            payment.markPaid("{\"rawStatus\":\"" + status + "\"}");
+    private void applyResult(Order order, Payment payment, Result result) {
+        if (payment.getStatus() != PaymentStatus.PENDING || result == Result.PENDING) return;
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            if (result == Result.EXPIRED) payment.markExpired();
+            else log.error("Unexpected QRIS settlement requires reconciliation for order {}", order.getId());
+            return;
+        }
+        if (result == Result.SETTLED) {
+            payment.markPaid("{\"rawStatus\":\"settlement\"}");
             paymentRepository.save(payment);
             finalizeOrderPayment(order);
-        } else if (status.equals("expire") || status.equals("cancel") || status.equals("deny")) {
+        } else {
             payment.markExpired();
-            order.transitionTo(OrderStatus.CANCELLED, "SYSTEM_TIMEOUT");
             paymentRepository.save(payment);
-            orderRepository.save(order);
-            log.warn("Payment expired/cancelled for orderId={} reference={}", order.getId(), webhookRequest.reference());
+            if (paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING).isEmpty()) {
+                order.transitionTo(OrderStatus.CANCELLED, "SYSTEM_TIMEOUT");
+                orderRepository.save(order);
+                eventPublisher.publishEvent(new com.qrorder.ordering.domain.event.OrderStatusChangedEvent(
+                        order.getId(), order.getOutlet().getId(), OrderStatus.PENDING_PAYMENT,
+                        OrderStatus.CANCELLED, "SYSTEM_TIMEOUT"));
+            }
         }
+    }
+
+    private Order counterOrder(UUID id) {
+        Order order = lockOrder(id);
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
+            throw new BadRequestException("Order cannot accept payment");
+        }
+        for (Payment pending : paymentRepository.findByOrderIdAndStatus(id, PaymentStatus.PENDING)) {
+            if (!gateway.local() || !pending.getReference().startsWith("DEMO-")) {
+                throw new BadRequestException("QRIS masih aktif. Tunggu konfirmasi penyedia sebelum menerima pembayaran lain.");
+            }
+            pending.markExpired();
+        }
+        return order;
     }
 
     @Override
@@ -139,12 +192,7 @@ public class PaymentServiceImpl implements PaymentService {
     public PaymentResponse payWithCash(UUID orderId, PayCashRequest request) {
         log.info("Processing cashier cash payment for orderId={} cashierId={}", orderId, request.cashierUserId());
 
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId));
-
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new BadRequestException("Order is in %s status and cannot accept payment".formatted(order.getStatus()));
-        }
+        Order order = counterOrder(orderId);
 
         if (request.tenderedAmount() < order.getTotal()) {
             throw new BadRequestException("Tendered amount (%d) is less than order total (%d)"
@@ -175,14 +223,9 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional
     public PaymentResponse payWithEdc(UUID orderId, PayEdcRequest request) {
-        log.info("Processing EDC card payment for orderId={} bank={}", orderId, request.bankName());
+        log.info("Processing EDC payment for orderId={}", orderId);
 
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id: " + orderId));
-
-        if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
-            throw new BadRequestException("Order is in %s status and cannot accept payment".formatted(order.getStatus()));
-        }
+        Order order = counterOrder(orderId);
 
         String reference = "EDC-" + order.getId().toString().substring(0, 8) + "-" + System.currentTimeMillis();
 
@@ -200,7 +243,7 @@ public class PaymentServiceImpl implements PaymentService {
         Payment saved = paymentRepository.save(edcPayment);
 
         finalizeOrderPayment(order);
-        log.info("EDC payment completed [orderId={}, reference={}, bank={}]", orderId, reference, request.bankName());
+        log.info("EDC payment completed for orderId={}", orderId);
 
         return PaymentResponse.from(saved);
     }
@@ -211,9 +254,10 @@ public class PaymentServiceImpl implements PaymentService {
 
         // Assign queue number for TAKE_AWAY orders upon payment (ALUR_SISTEM.md Line 144)
         if (order.getOrderType() == OrderType.TAKE_AWAY && order.getQueueNumber() == null) {
-            LocalDate today = LocalDate.now();
+            LocalDate today = LocalDate.now(ZoneId.of(order.getOutlet().getTimezone()));
+            dailyCounterRepository.ensureCounter(order.getOutlet().getId(), today);
             DailyCounter counter = dailyCounterRepository.findByOutletIdAndCounterDateWithLock(order.getOutlet().getId(), today)
-                    .orElseGet(() -> dailyCounterRepository.save(new DailyCounter(order.getOutlet().getId(), today)));
+                    .orElseThrow();
             int queueNumber = counter.incrementAndGet();
             dailyCounterRepository.save(counter);
             order.setQueueNumber(queueNumber);
@@ -237,17 +281,11 @@ public class PaymentServiceImpl implements PaymentService {
             OutboxEvent outbox = new OutboxEvent("OrderPaid", "Order", order.getId().toString(), order.getOutlet().getId(), payload);
             outboxEventRepository.save(outbox);
         } catch (JsonProcessingException e) {
-            log.error("Failed to serialize outbox event payload", e);
+            throw new IllegalStateException("Could not record payment event", e);
         }
 
         // Publish Spring application event (listened by SSE kitchen stream)
         eventPublisher.publishEvent(event);
         log.info("Order status transitioned to PAID and event published [orderId={}]", order.getId());
-    }
-
-    private String generateQrString(String reference) {
-        // EMVCo QRIS compliant mock prefix
-        return "00020101021226680016ID.CO.QRIS.WWW01189360052300000000015204581253033605802ID5910QR_ORDER6007JAKARTA62"
-                + String.format("%02d", reference.length()) + reference + "6304ABCD";
     }
 }

@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    password: ${DB_PASS:qrorder}
+server:
+  address: 127.0.0.1
+  ssl:
+    enabled: false
+app:
+  qris:
+    mode: LOCAL
+  cors:
+    origins: ${APP_CORS_ORIGINS:http://localhost:[*],http://127.0.0.1:[*]}

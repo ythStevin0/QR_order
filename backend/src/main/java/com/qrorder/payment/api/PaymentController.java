@@ -1,5 +1,6 @@
 package com.qrorder.payment.api;
 
+import com.qrorder.ordering.api.GuestAccess;
 import com.qrorder.ordering.infrastructure.OrderRepository;
 import org.springframework.security.access.AccessDeniedException;
 import com.qrorder.identity.application.StaffPrincipal;
@@ -23,7 +24,10 @@ public class PaymentController {
     private final OrderRepository orders;
     private final PaymentService paymentService;
 
-    public PaymentController(PaymentService paymentService, OrderRepository orders) {
+    private final GuestAccess guest;
+
+    public PaymentController(GuestAccess guest, PaymentService paymentService, OrderRepository orders) {
+        this.guest = guest;
         this.orders = orders;
         this.paymentService = paymentService;
     }
@@ -31,11 +35,25 @@ public class PaymentController {
     @PostMapping("/orders/{orderId}/payment")
     public ResponseEntity<WebResponse<PaymentResponse>> createPayment(
             @PathVariable UUID orderId,
+            @RequestHeader(value = GuestAccess.HEADER, required = false) String token,
             @RequestBody @Valid CreatePaymentRequest request
     ) {
+        guest.require(orderId, token);
         PaymentResponse response = paymentService.createPayment(orderId, request);
         return ResponseEntity.ok(WebResponse.success(response, "Payment QRIS generated successfully"));
     }
+
+    @PostMapping("/orders/{orderId}/payment/simulate")
+    public ResponseEntity<Void> simulate(@PathVariable UUID orderId,
+            @RequestHeader(value = GuestAccess.HEADER, required = false) String token,
+            @RequestBody @Valid Simulation request) {
+        guest.require(orderId, token);
+        paymentService.simulate(orderId, request.reference());
+        return ResponseEntity.noContent().build();
+    }
+
+    public record Simulation(@jakarta.validation.constraints.NotBlank
+            @jakarta.validation.constraints.Pattern(regexp = "DEMO-[0-9a-f]{32}") String reference) {}
 
     @PostMapping("/payments/webhook")
     public ResponseEntity<WebResponse<String>> handleWebhook(
