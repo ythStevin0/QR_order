@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/qr_code_matrix.dart';
@@ -56,9 +58,13 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
 
   Future<void> _checkOrderStatus() async {
     try {
-      final latest =
-          await ref.read(customerApiServiceProvider).getOrderById(widget.order.id);
-      if (latest.status == 'PAID' && mounted) {
+      final latest = await ref
+          .read(customerApiServiceProvider)
+          .getOrderById(widget.order.id);
+      if (latest.status == 'CANCELLED' && mounted) {
+        ref.read(customerApiServiceProvider).finishCheckout();
+        Navigator.of(context).pop();
+      } else if (latest.status != 'PENDING_PAYMENT' && mounted) {
         Navigator.of(context).pop(latest);
       }
     } catch (_) {
@@ -73,7 +79,7 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
     });
     try {
       final api = ref.read(customerApiServiceProvider);
-      await api.simulateQrisWebhook(widget.payment.reference);
+      await api.simulateQrisWebhook(widget.order.id, widget.payment.reference);
       final latest = await api.getOrderById(widget.order.id);
       if (mounted) {
         Navigator.of(context).pop(latest);
@@ -130,8 +136,11 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.qr_code_2_rounded,
-                      size: 16, color: AppTheme.primaryOrange),
+                  Icon(
+                    Icons.qr_code_2_rounded,
+                    size: 16,
+                    color: AppTheme.primaryOrange,
+                  ),
                   SizedBox(width: 6),
                   Text(
                     'QRIS Pembayaran Instan',
@@ -151,10 +160,7 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
             ),
             Text(
               formatRupiah(widget.payment.amount),
-              style: const TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-              ),
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 14),
             Container(
@@ -169,18 +175,26 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
                       padding: EdgeInsets.all(32),
                       child: Column(
                         children: [
-                          Icon(Icons.timer_off_rounded,
-                              size: 40, color: Colors.red),
+                          Icon(
+                            Icons.timer_off_rounded,
+                            size: 40,
+                            color: Colors.red,
+                          ),
                           SizedBox(height: 8),
-                          Text('QRIS Kedaluwarsa',
-                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          Text(
+                            'QRIS Kedaluwarsa',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ],
                       ),
                     )
-                  : RealQrCodeWidget(
-                      data: widget.payment.qrString,
-                      size: 176,
-                    ),
+                  : widget.payment.qrImageUrl != null
+                  ? Image.network(
+                      widget.payment.qrImageUrl!,
+                      width: 176,
+                      height: 176,
+                    )
+                  : RealQrCodeWidget(data: widget.payment.qrString, size: 176),
             ),
             const SizedBox(height: 8),
             Text(
@@ -202,8 +216,11 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.schedule_rounded,
-                      size: 16, color: Colors.amber.shade800),
+                  Icon(
+                    Icons.schedule_rounded,
+                    size: 16,
+                    color: Colors.amber.shade800,
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     'Berlaku $mins:$secs',
@@ -225,37 +242,40 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
               ),
             ],
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 46,
-              child: ElevatedButton.icon(
-                onPressed: (_isSimulating || isExpired) ? null : _simulatePayment,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF16A34A),
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+            if (widget.payment.simulation)
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton.icon(
+                  onPressed: (_isSimulating || isExpired)
+                      ? null
+                      : _simulatePayment,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: _isSimulating
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.auto_awesome_rounded, size: 18),
+                  label: Text(
+                    _isSimulating
+                        ? 'Memproses Webhook...'
+                        : 'Simulasi Bayar Berhasil (Mode Demo)',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                icon: _isSimulating
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.auto_awesome_rounded, size: 18),
-                label: Text(
-                  _isSimulating
-                      ? 'Memproses Webhook...'
-                      : 'Simulasi Bayar Berhasil (Mode Demo)',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
               ),
-            ),
           ],
         ),
       ),
@@ -281,7 +301,7 @@ class OrderStatusTrackerSheet extends ConsumerWidget {
         'Siap Saji',
         order.orderType == 'TAKE_AWAY'
             ? 'Silakan ambil di konter kasir'
-            : 'Pesanan segera diantar ke Meja ${order.tableNumber ?? "-"}'
+            : 'Pesanan segera diantar ke Meja ${order.tableNumber ?? "-"}',
       ),
       ('COMPLETED', 'Selesai', 'Pesanan telah diterima pelanggan'),
     ];
@@ -353,9 +373,13 @@ class OrderStatusTrackerSheet extends ConsumerWidget {
                     ],
                   ),
                   IconButton(
-                    onPressed: () =>
-                        ref.read(customerProvider.notifier).refreshActiveOrder(),
-                    icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                    onPressed: () => ref
+                        .read(customerProvider.notifier)
+                        .refreshActiveOrder(),
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
@@ -377,8 +401,8 @@ class OrderStatusTrackerSheet extends ConsumerWidget {
                         color: isCurrent
                             ? AppTheme.primaryOrange
                             : isDone
-                                ? const Color(0xFF16A34A)
-                                : Colors.grey.shade300,
+                            ? const Color(0xFF16A34A)
+                            : Colors.grey.shade300,
                       ),
                       child: Icon(
                         isDone || isCurrent
@@ -400,9 +424,7 @@ class OrderStatusTrackerSheet extends ConsumerWidget {
                               fontWeight: isCurrent
                                   ? FontWeight.w800
                                   : FontWeight.w600,
-                              color: isCurrent
-                                  ? AppTheme.primaryOrange
-                                  : null,
+                              color: isCurrent ? AppTheme.primaryOrange : null,
                             ),
                           ),
                           Text(

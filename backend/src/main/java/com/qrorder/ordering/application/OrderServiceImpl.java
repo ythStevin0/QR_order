@@ -70,26 +70,22 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional
-    public OrderResponse createOrder(CreateOrderRequest request, String idempotencyKey) {
+    public OrderResponse createOrder(CreateOrderRequest request, String idempotencyKey, String guestHash) {
         log.info("Processing order creation [outletId={}, type={}]", request.outletId(), request.orderType());
 
         // 1. Idempotency Check (FR-C9)
-        String requestHash = null;
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            requestHash = computeHash(request);
-            Optional<IdempotencyKey> existingKey = idempotencyKeyRepository.findById(idempotencyKey);
-            if (existingKey.isPresent()) {
-                IdempotencyKey key = existingKey.get();
-                if (!key.getRequestHash().equals(requestHash)) {
-                    log.warn("Idempotency conflict for key={}", idempotencyKey);
-                    throw new IdempotencyConflictException("Payload mismatch for Idempotency-Key: " + idempotencyKey);
-                }
-                log.info("Returning cached order response for Idempotency-Key={}", idempotencyKey);
-                try {
-                    return objectMapper.readValue(key.getResponseBody(), OrderResponse.class);
-                } catch (JsonProcessingException e) {
-                    log.error("Failed to deserialize cached idempotency response", e);
-                }
+        idempotencyKeyRepository.lockKey(idempotencyKey);
+        String requestHash = computeHash(request, guestHash);
+        Optional<IdempotencyKey> existing = idempotencyKeyRepository.findById(idempotencyKey);
+        if (existing.isPresent() && !existing.get().isExpired()) {
+            IdempotencyKey key = existing.get();
+            if (!key.getRequestHash().equals(requestHash)) {
+                throw new IdempotencyConflictException("Request does not match this Idempotency-Key");
+            }
+            try {
+                return objectMapper.readValue(key.getResponseBody(), OrderResponse.class);
+            } catch (JsonProcessingException e) {
+                throw new IllegalStateException("Stored order response unavailable", e);
             }
         }
 
@@ -129,15 +125,19 @@ public class OrderServiceImpl implements OrderService {
 
         // 4. Create Order Aggregate
         Order order = new Order(outlet, request.orderType(), tableNumber, customerName);
+        order.bindGuest(guestHash);
         order.setNotes(request.notes());
 
         // Record initial status history
         order.getStatusHistory().add(new OrderStatusHistory(order, null, OrderStatus.PENDING_PAYMENT, "SYSTEM"));
 
         // 5. Add lines with server-side price snapshots
+        List<Long> ids = request.items().stream().map(OrderItemRequest::menuItemId).distinct().toList();
+        var menu = menuItemRepository.findAllById(ids).stream()
+                .collect(java.util.stream.Collectors.toMap(MenuItem::getId, item -> item));
         for (OrderItemRequest itemReq : request.items()) {
-            MenuItem menuItem = menuItemRepository.findById(itemReq.menuItemId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Menu item not found with id: " + itemReq.menuItemId()));
+            MenuItem menuItem = menu.get(itemReq.menuItemId());
+            if (menuItem == null) throw new ResourceNotFoundException("Menu item not found");
 
             if (!menuItem.getOutlet().getId().equals(outlet.getId())) {
                 throw new BadRequestException("Menu item '%s' does not belong to outlet %d".formatted(menuItem.getName(), outlet.getId()));
@@ -162,18 +162,13 @@ public class OrderServiceImpl implements OrderService {
 
         OrderResponse response = OrderResponse.from(savedOrder);
 
-        // 7. Save Idempotency response if key was provided
-        if (idempotencyKey != null && !idempotencyKey.isBlank() && requestHash != null) {
-            try {
-                String responseBody = objectMapper.writeValueAsString(response);
-                Instant expiresAt = Instant.now().plus(24, ChronoUnit.HOURS);
-                IdempotencyKey keyRecord = new IdempotencyKey(idempotencyKey, requestHash, responseBody, 201, expiresAt);
-                idempotencyKeyRepository.save(keyRecord);
-            } catch (JsonProcessingException e) {
-                log.error("Failed to serialize response for idempotency storage", e);
-            }
+        try {
+            String body = objectMapper.writeValueAsString(response);
+            idempotencyKeyRepository.save(new IdempotencyKey(idempotencyKey, requestHash, body, 201,
+                    Instant.now().plus(24, ChronoUnit.HOURS)));
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Could not store order response", e);
         }
-
         return response;
     }
 
@@ -214,9 +209,9 @@ public class OrderServiceImpl implements OrderService {
         return CursorPageResponse.of(responses, nextCursor, hasMore, effectiveLimit);
     }
 
-    private String computeHash(CreateOrderRequest request) {
+    private String computeHash(CreateOrderRequest request, String guestHash) {
         try {
-            String json = objectMapper.writeValueAsString(request);
+            String json = guestHash + ":" + objectMapper.writeValueAsString(request);
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(json.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(hash);

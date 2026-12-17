@@ -1,0 +1,218 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/api_client.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/currency_formatter.dart';
+import '../../customer/models/customer_models.dart';
+import '../providers/auth_provider.dart';
+import 'staff_actions.dart';
+import 'counter_payment.dart';
+
+class StaffDashboard extends ConsumerStatefulWidget {
+  const StaffDashboard({super.key});
+
+  @override
+  ConsumerState<StaffDashboard> createState() => _StaffDashboardState();
+}
+
+class _StaffDashboardState extends ConsumerState<StaffDashboard> {
+  final _orders = <CustomerOrderModel>[];
+  String? _next;
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load({String? cursor}) async {
+    if (_loading) return;
+    final id = ref.read(authProvider).grant!.outletId;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final result = await ApiClient().dio.get(
+        '/orders',
+        queryParameters: {'outletId': id, 'cursor': ?cursor},
+      );
+      if (!mounted) return;
+      final page = result.data['data'] as Map<String, dynamic>;
+      final items = (page['data'] as List)
+          .map((item) => CustomerOrderModel.fromJson(item))
+          .toList();
+      if (cursor == null) _orders.clear();
+      _orders.addAll(items);
+      _next = page['nextCursor'];
+    } on DioException {
+      _error = 'Tidak dapat memuat pesanan. Periksa koneksi server.';
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _collect(CustomerOrderModel order) async {
+    final success = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CounterPayment(order: order),
+    );
+    if (!mounted || success != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Pembayaran tercatat. Pesanan masuk ke dapur.'),
+      ),
+    );
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = ref.watch(authProvider);
+    final actions = ref.read(authProvider.notifier);
+    final admin = auth.stage == AppFlowStage.admin;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          admin ? 'Dashboard Admin' : 'Dashboard Kasir',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
+        actions: const [StaffActions()],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 32),
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                Text(
+                  auth.session.displayName,
+                  style: Theme.of(context).textTheme.headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                Text(
+                  'Outlet #${auth.grant!.outletId} • ${auth.session.username}',
+                ),
+                if (admin) ...[
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: actions.openCashier,
+                        icon: const Icon(Icons.point_of_sale),
+                        label: const Text('Buka Kasir'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: actions.openKds,
+                        icon: const Icon(Icons.soup_kitchen),
+                        label: const Text('Layar Dapur'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Pesanan terbaru',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Segarkan pesanan',
+                      onPressed: _loading ? null : _load,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ],
+                ),
+                if (_loading) const LinearProgressIndicator(),
+                if (_error != null) Text(_error!),
+                if (!_loading && _orders.isEmpty && _error == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 64),
+                    child: Center(
+                      child: Text('Belum ada pesanan di outlet ini.'),
+                    ),
+                  ),
+                for (final order in _orders)
+                  Card(
+                    margin: const EdgeInsets.symmetric(vertical: 6),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${order.isDineIn ? "Meja ${order.tableNumber}" : order.customerName ?? "Take Away"} • ${order.id.substring(0, 8).toUpperCase()}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            order.items
+                                .map((i) => '${i.quantity}× ${i.itemName}')
+                                .join(', '),
+                          ),
+                          const Divider(height: 24),
+                          Wrap(
+                            spacing: 16,
+                            runSpacing: 6,
+                            children: [
+                              Text(
+                                formatRupiah(order.total),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              Text(
+                                order.statusLabel,
+                                style: TextStyle(
+                                  color: order.status == 'PENDING_PAYMENT'
+                                      ? AppTheme.primaryOrange
+                                      : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (!admin && order.status == 'PENDING_PAYMENT') ...[
+                            const SizedBox(height: 10),
+                            FilledButton(
+                              onPressed: _loading
+                                  ? null
+                                  : () => _collect(order),
+                              child: const Text('Terima pembayaran'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                if (_next != null)
+                  TextButton(
+                    onPressed: _loading ? null : () => _load(cursor: _next),
+                    child: const Text('Pesanan sebelumnya'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

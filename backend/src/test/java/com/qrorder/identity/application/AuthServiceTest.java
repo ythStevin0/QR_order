@@ -6,6 +6,7 @@ import com.qrorder.identity.domain.StaffOutletRole;
 import com.qrorder.identity.domain.StaffRole;
 import com.qrorder.identity.domain.StaffUser;
 import com.qrorder.identity.infrastructure.StaffOutletRoleRepository;
+import com.qrorder.identity.infrastructure.StaffSessionRepository;
 import com.qrorder.identity.infrastructure.StaffUserRepository;
 import com.qrorder.outlet.domain.Outlet;
 import com.qrorder.shared.error.UnauthorizedException;
@@ -36,6 +37,9 @@ class AuthServiceTest {
     @Mock
     private PasswordEncoder passwordEncoder;
 
+    @Mock
+    private StaffSessionRepository sessions;
+
     private JwtService jwtService;
     private AuthService authService;
 
@@ -49,6 +53,7 @@ class AuthServiceTest {
                 staffUserRepository,
                 staffOutletRoleRepository,
                 passwordEncoder,
+                sessions,
                 jwtService
         );
     }
@@ -102,5 +107,19 @@ class AuthServiceTest {
         assertThatThrownBy(() -> authService.login(new LoginRequest("unknown", "any")))
                 .isInstanceOf(UnauthorizedException.class)
                 .hasMessageContaining("Invalid username or password");
+    }
+
+    @Test
+    void inactiveUserOrUserWithoutOutletCannotLogin() {
+        StaffUser user = new StaffUser("staff", "hash", "Staf");
+        ReflectionTestUtils.setField(user, "id", 7L);
+        when(staffUserRepository.findByUsername("staff")).thenReturn(Optional.of(user));
+        LoginRequest request = new LoginRequest("staff", "password");
+        user.setActive(false);
+        assertThatThrownBy(() -> authService.login(request)).isInstanceOf(UnauthorizedException.class);
+        user.setActive(true);
+        when(passwordEncoder.matches("password", "hash")).thenReturn(true);
+        assertThatThrownBy(() -> authService.login(request)).isInstanceOf(UnauthorizedException.class);
+        org.mockito.Mockito.verifyNoInteractions(sessions);
     }
 }

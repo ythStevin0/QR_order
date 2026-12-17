@@ -1,5 +1,8 @@
 import 'dart:math';
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+
 import '../../../core/network/api_client.dart';
 import '../models/customer_models.dart';
 
@@ -32,8 +35,7 @@ class CustomerApiService {
       id: 1,
       name: 'Mie Hompimpa (Pedas Gurih)',
       category: 'Mie Pedas',
-      description:
-          'Mie kenyal pedas asin gurih dengan topping ayam cincang dan pangsit krispi.',
+      description: 'Mie kenyal pedas asin gurih dengan topping ayam cincang dan pangsit krispi.',
       price: 15000,
     ),
     CustomerMenuItem(
@@ -48,40 +50,35 @@ class CustomerApiService {
       id: 3,
       name: 'Mie Gacoan (Pedas Manis)',
       category: 'Mie Pedas',
-      description:
-          'Mie pedas manis dengan taburan ayam cincang dan kerupuk pangsit renyah.',
+      description: 'Mie pedas manis dengan taburan ayam cincang dan kerupuk pangsit renyah.',
       price: 15500,
     ),
     CustomerMenuItem(
       id: 4,
       name: 'Pangsit Goreng (Isi 3)',
       category: 'Dimsum & Camilan',
-      description:
-          'Pangsit renyah isi olahan daging ayam dan udang dengan saus asam manis.',
+      description: 'Pangsit renyah isi olahan daging ayam dan udang dengan saus asam manis.',
       price: 12000,
     ),
     CustomerMenuItem(
       id: 5,
       name: 'Udang Keju (Isi 3)',
       category: 'Dimsum & Camilan',
-      description:
-          'Olahan udang dengan lelehan keju mozarella di dalam, dibalut tepung roti renyah.',
+      description: 'Olahan udang dengan lelehan keju mozarella di dalam, dibalut tepung roti renyah.',
       price: 14500,
     ),
     CustomerMenuItem(
       id: 6,
       name: 'Siomay Ayam (Isi 3)',
       category: 'Dimsum & Camilan',
-      description:
-          'Siomay kukus lembut daging ayam pilihan disajikan dengan saus bangkok.',
+      description: 'Siomay kukus lembut daging ayam pilihan disajikan dengan saus bangkok.',
       price: 12500,
     ),
     CustomerMenuItem(
       id: 7,
       name: 'Es Gobak Sodor',
       category: 'Minuman Segar',
-      description:
-          'Es manis segar dengan campuran buah cincau, jeli, dan susu kental manis.',
+      description: 'Es manis segar dengan campuran buah cincau, jeli, dan susu kental manis.',
       price: 9500,
     ),
     CustomerMenuItem(
@@ -120,11 +117,26 @@ class CustomerApiService {
     return e.message ?? 'Kesalahan jaringan';
   }
 
-  String _generateIdempotencyKey() {
-    final rand = Random();
-    final randPart =
-        List.generate(8, (_) => rand.nextInt(16).toRadixString(16)).join();
-    return 'idem-fl-${DateTime.now().millisecondsSinceEpoch}-$randPart';
+  final _random = Random.secure();
+  String _secret() => List.generate(
+    32,
+    (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+
+  final Map<String, String> _tokens = {};
+  String? _pendingBody;
+  String? _pendingKey;
+  String? _pendingToken;
+
+  String _sessionKey(String id) => '${_dio.options.baseUrl}|$id';
+
+  Options _guest(String id) =>
+      Options(headers: {'X-Order-Token': _tokens[_sessionKey(id)] ?? ''});
+
+  void finishCheckout() {
+    _pendingBody = null;
+    _pendingKey = null;
+    _pendingToken = null;
   }
 
   Future<List<String>> fetchActiveTables(int outletId) async {
@@ -132,7 +144,9 @@ class CustomerApiService {
       final res = await _dio.get('/outlets/$outletId/tables');
       final raw = (res.data['data'] ?? []) as List<dynamic>;
       final tables = raw
-          .map((e) => (e as Map<String, dynamic>)['tableNumber']?.toString() ?? '')
+          .map(
+            (e) => (e as Map<String, dynamic>)['tableNumber']?.toString() ?? '',
+          )
           .where((t) => t.trim().isNotEmpty)
           .toList();
       return tables.isEmpty ? _fallbackTables : tables;
@@ -256,36 +270,45 @@ class CustomerApiService {
     required List<CustomerCartItem> items,
   }) async {
     try {
+      final payload = {
+        'outletId': outletId,
+        'orderType': orderType,
+        'tableNumber': orderType == 'DINE_IN' ? tableNumber : null,
+        'customerName': (customerName != null && customerName.trim().isNotEmpty)
+            ? customerName.trim()
+            : null,
+        'notes': (notes != null && notes.trim().isNotEmpty)
+            ? notes.trim()
+            : null,
+        'items': items
+            .map(
+              (it) => {
+                'menuItemId': it.menuItem.id,
+                'quantity': it.quantity,
+                'notes': it.notes.trim().isEmpty ? null : it.notes.trim(),
+              },
+            )
+            .toList(),
+      };
+      final body = _sessionKey(jsonEncode(payload));
+      if (body != _pendingBody) {
+        _pendingKey = _secret();
+        _pendingToken = _secret();
+        _pendingBody = body;
+      }
+      final token = _pendingToken!;
       final response = await _dio.post(
         '/orders',
-        data: {
-          'outletId': outletId,
-          'orderType': orderType,
-          'tableNumber': orderType == 'DINE_IN' ? tableNumber : null,
-          'customerName':
-              (customerName != null && customerName.trim().isNotEmpty)
-                  ? customerName.trim()
-                  : null,
-          'notes': (notes != null && notes.trim().isNotEmpty)
-              ? notes.trim()
-              : null,
-          'items': items
-              .map(
-                (it) => {
-                  'menuItemId': it.menuItem.id,
-                  'quantity': it.quantity,
-                  'notes': it.notes.trim().isEmpty ? null : it.notes.trim(),
-                },
-              )
-              .toList(),
-        },
+        data: payload,
         options: Options(
-          headers: {'Idempotency-Key': _generateIdempotencyKey()},
+          headers: {'Idempotency-Key': _pendingKey, 'X-Order-Token': token},
         ),
       );
-
       final data = response.data['data'] as Map<String, dynamic>;
-      return CustomerOrderModel.fromJson(data);
+      final order = CustomerOrderModel.fromJson(data);
+      if (_tokens.length >= 20) _tokens.remove(_tokens.keys.first);
+      _tokens[_sessionKey(order.id)] = token;
+      return order;
     } on DioException catch (e) {
       throw Exception(_extractError(e));
     }
@@ -293,7 +316,10 @@ class CustomerApiService {
 
   Future<CustomerOrderModel> getOrderById(String orderId) async {
     try {
-      final response = await _dio.get('/orders/$orderId');
+      final response = await _dio.get(
+        '/orders/$orderId',
+        options: _guest(orderId),
+      );
       final data = response.data['data'] as Map<String, dynamic>;
       return CustomerOrderModel.fromJson(data);
     } on DioException catch (e) {
@@ -305,6 +331,7 @@ class CustomerApiService {
     try {
       final response = await _dio.post(
         '/orders/$orderId/payment',
+        options: _guest(orderId),
         data: {'provider': 'MIDTRANS'},
       );
       final data = response.data['data'] as Map<String, dynamic>;
@@ -314,54 +341,13 @@ class CustomerApiService {
     }
   }
 
-  Future<void> simulateQrisWebhook(String reference) async {
+  Future<void> simulateQrisWebhook(String orderId, String reference) async {
     try {
       await _dio.post(
-        '/payments/webhook',
-        data: {
-          'reference': reference,
-          'transactionStatus': 'settlement',
-          'signatureKey': 'simulated-dev-signature',
-        },
+        '/orders/$orderId/payment/simulate',
+        options: _guest(orderId),
+        data: {'reference': reference},
       );
-    } on DioException catch (e) {
-      throw Exception(_extractError(e));
-    }
-  }
-
-  Future<CustomerPaymentModel> payWithCash(
-    String orderId,
-    int tenderedAmount,
-  ) async {
-    try {
-      final response = await _dio.post(
-        '/orders/$orderId/payment/cash',
-        data: {
-          'cashierUserId': 1,
-          'tenderedAmount': tenderedAmount,
-        },
-      );
-      final data = response.data['data'] as Map<String, dynamic>;
-      return CustomerPaymentModel.fromJson(data);
-    } on DioException catch (e) {
-      throw Exception(_extractError(e));
-    }
-  }
-
-  Future<CustomerPaymentModel> payWithEdc(String orderId) async {
-    try {
-      final response = await _dio.post(
-        '/orders/$orderId/payment/edc',
-        data: {
-          'bankName': 'BCA',
-          'approvalCode':
-              'APPR-${DateTime.now().millisecondsSinceEpoch % 10000}',
-          'maskedCardNumber': '5210-XXXX-XXXX-1234',
-          'cardType': 'DEBIT',
-        },
-      );
-      final data = response.data['data'] as Map<String, dynamic>;
-      return CustomerPaymentModel.fromJson(data);
     } on DioException catch (e) {
       throw Exception(_extractError(e));
     }

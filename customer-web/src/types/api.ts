@@ -90,7 +90,9 @@ export interface PaymentResponse {
   reference: string;
   status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED';
   amount: number;
-  qrString: string;
+  qrString: string | null;
+  qrImageUrl?: string | null;
+  simulation?: boolean;
   expiresAt: string;
   paidAt?: string | null;
 }

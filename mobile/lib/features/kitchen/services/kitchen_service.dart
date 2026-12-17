@@ -38,15 +38,11 @@ class KitchenService {
   Future<KitchenOrder> updateOrderStatus({
     required String orderId,
     required String status,
-    String staffUsername = 'KITCHEN_STAFF',
   }) async {
     try {
       final response = await _dio.patch(
         '/orders/$orderId/status',
         data: {'status': status},
-        options: Options(
-          headers: {'X-Staff-Username': staffUsername},
-        ),
       );
 
       if (response.statusCode == 200 && response.data != null) {

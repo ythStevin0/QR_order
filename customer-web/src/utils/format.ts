@@ -6,11 +6,9 @@ export function formatRupiah(amount: number): string {
   }).format(amount);
 }
 
-export function generateIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return 'idem-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
+export function randomSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 }
 
 export interface StoredOrderSession {
@@ -26,15 +24,15 @@ const STORAGE_KEY = 'qr_order_active_session';
 
 export function saveActiveOrder(session: StoredOrderSession): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(session));
   } catch (err) {
-    console.warn('Failed to save order session to localStorage', err);
+    console.warn('Failed to save order session to sessionStorage', err);
   }
 }
 
 export function getActiveOrder(): StoredOrderSession | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const session = JSON.parse(raw) as StoredOrderSession;
     // Expire session after 24 hours
@@ -50,7 +48,8 @@ export function getActiveOrder(): StoredOrderSession | null {
 
 export function clearActiveOrder(): void {
   try {
-    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem('qr_order_access');
+    sessionStorage.removeItem(STORAGE_KEY);
   } catch (err) {
     console.warn('Failed to clear order session', err);
   }

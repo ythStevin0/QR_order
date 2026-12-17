@@ -136,4 +136,13 @@ class KitchenServiceTest {
         // Does not throw IOException
         assertDoesNotThrow(() -> kitchenService.onOrderPaid(paidEvent));
     }
+    @Test
+    void streamQuotasAreIsolatedByOrderAndOutlet() {
+        for (int i = 0; i < 4; i++) kitchenService.registerCustomerStream(order.getId());
+        assertThrows(KitchenServiceImpl.StreamLimit.class, () -> kitchenService.registerCustomerStream(order.getId()));
+        assertNotNull(kitchenService.registerCustomerStream(java.util.UUID.randomUUID()));
+        for (int i = 0; i < 20; i++) kitchenService.registerKitchenStream(1L);
+        assertThrows(KitchenServiceImpl.StreamLimit.class, () -> kitchenService.registerKitchenStream(1L));
+        assertNotNull(kitchenService.registerKitchenStream(2L));
+    }
 }

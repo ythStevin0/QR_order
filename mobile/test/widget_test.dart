@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_order_app/core/utils/qr_code_matrix.dart';
 import 'package:qr_order_app/main.dart';
+import 'package:qr_order_app/features/kitchen/screens/kitchen_screen.dart';
+import 'package:qr_order_app/features/auth/providers/auth_provider.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:qr_order_app/features/customer/models/customer_models.dart';
 import 'package:qr_order_app/features/customer/providers/customer_provider.dart';
 import 'package:qr_order_app/features/customer/services/customer_api_service.dart';
@@ -114,6 +117,18 @@ KitchenOrder _buildOrder({
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  testWidgets('KDS deep link asks guests to sign in', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [entryUriProvider.overrideWithValue(Uri.parse('https://example.org/?screen=kds'))],
+      child: const QrOrderKitchenApp(),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Masuk Akun'), findsOneWidget);
+    expect(find.byType(KitchenScreen), findsNothing);
+  });
+
   test('QrPayloadParser parses URLs, paths, and raw table barcodes accurately',
       () {
     final fromQuery = QrPayloadParser.parseRaw(
@@ -152,11 +167,11 @@ void main() {
         overrides: [
           kitchenProvider.overrideWith(() => TestKitchenNotifier()),
         ],
-        child: const QrOrderKitchenApp(initialScreen: 'kds'),
+        child: const MaterialApp(home: KitchenScreen()),
       ),
     );
 
-    expect(find.byType(QrOrderKitchenApp), findsOneWidget);
+    expect(find.byType(KitchenScreen), findsOneWidget);
     expect(find.text('Layar Dapur (KDS)'), findsOneWidget);
     expect(find.text('Outlet Utama • Terhubung (Auto-Sync)'), findsOneWidget);
 
@@ -180,7 +195,7 @@ void main() {
             ),
           ),
         ],
-        child: const QrOrderKitchenApp(initialScreen: 'kds'),
+        child: const MaterialApp(home: KitchenScreen()),
       ),
     );
     await tester.pumpAndSettle();
@@ -211,7 +226,7 @@ void main() {
             ),
           ),
         ],
-        child: const QrOrderKitchenApp(initialScreen: 'kds'),
+        child: const MaterialApp(home: KitchenScreen()),
       ),
     );
     await tester.pumpAndSettle();
@@ -240,6 +255,7 @@ void main() {
       ),
     );
 
+    await tester.pump();
     // 1. Splash Screen
     expect(find.text('QR Order'), findsOneWidget);
 

@@ -14,6 +14,11 @@ import java.util.Optional;
 @Repository
 public interface DailyCounterRepository extends JpaRepository<DailyCounter, DailyCounterId> {
 
+    @org.springframework.data.jpa.repository.Modifying
+    @Query(value = "INSERT INTO daily_counter(outlet_id, counter_date) VALUES (:id, :day) ON CONFLICT DO NOTHING",
+            nativeQuery = true)
+    void ensureCounter(@Param("id") Long id, @Param("day") LocalDate day);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT d FROM DailyCounter d WHERE d.outletId = :outletId AND d.counterDate = :counterDate")
     Optional<DailyCounter> findByOutletIdAndCounterDateWithLock(

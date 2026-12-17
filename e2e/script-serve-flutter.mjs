@@ -139,7 +139,8 @@ const server = http.createServer((req, res) => {
         method: req.method,
         headers: {
           ...req.headers,
-          host: `${backendHost}:${backendPort}`,
+          // Preserve the browser-facing host for same-origin requests over LAN.
+          host: req.headers.host || `${backendHost}:${backendPort}`,
         },
       },
       (proxyRes) => {
@@ -183,11 +184,11 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(filePath).pipe(res);
 });
 
-server.listen(port, '0.0.0.0', () => {
+server.listen(port, process.env.QR_DEMO_LAN === '1' ? '0.0.0.0' : '127.0.0.1', () => {
   const lanIp = detectLanIp();
   console.log(`Flutter Web + API Proxy listening on:`);
   console.log(`  - Local PC        : http://127.0.0.1:${port}`);
   console.log(`  - Panel QR Meja   : http://127.0.0.1:${port}/?screen=qr`);
   console.log(`  - Layar Dapur KDS : http://127.0.0.1:${port}/?screen=kds`);
-  console.log(`  - Akses dari HP   : http://${lanIp}:${port}`);
+  if (process.env.QR_DEMO_LAN === '1') console.log(`  - Akses dari HP   : http://${lanIp}:${port}`);
 });

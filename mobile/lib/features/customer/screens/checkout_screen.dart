@@ -87,16 +87,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
             payment: payment,
           ),
         );
-      } else if (_method == _PaymentMethod.cash) {
-        await api.payWithCash(createdOrder.id, createdOrder.total);
-        paidOrder = await api.getOrderById(createdOrder.id);
       } else {
-        await api.payWithEdc(createdOrder.id);
-        paidOrder = await api.getOrderById(createdOrder.id);
+        // Only an authenticated cashier can confirm a counter payment.
+        paidOrder = createdOrder;
       }
 
       if (!mounted) return;
       if (paidOrder != null) {
+        api.finishCheckout();
         notifier.registerConfirmedOrder(paidOrder);
         await _showOrderDoneDialog(paidOrder);
       } else {
@@ -151,14 +149,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Pesanan Berhasil!',
+              Text(
+                order.status == 'PENDING_PAYMENT' ? 'Bayar di kasir' : 'Pesanan Berhasil!',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
               Text(
-                order.orderType == 'TAKE_AWAY'
+                order.status == 'PENDING_PAYMENT'
+                    ? 'Tunjukkan kode ${order.id.substring(0, 8).toUpperCase()} ke kasir untuk membayar ${formatRupiah(order.total)} dengan ${_method == _PaymentMethod.cash ? "tunai" : "kartu EDC"}. Pesanan akan masuk dapur setelah pembayaran dikonfirmasi.'
+                    : order.orderType == 'TAKE_AWAY'
                     ? 'Pesanan Anda telah dikonfirmasi dengan Nomor Antrean #${order.queueNumber ?? "-"} dan langsung masuk ke dapur.'
                     : 'Pesanan Meja ${order.tableNumber ?? "-"} telah dikonfirmasi dan langsung masuk ke antrean dapur.',
                 textAlign: TextAlign.center,
@@ -503,8 +503,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                                   color: Colors.white,
                                 ),
                               )
-                            : const Text(
-                                'Konfirmasi Pembayaran',
+                            : Text(
+                                _method == _PaymentMethod.qris ? 'Konfirmasi Pembayaran' : 'Pesan dan Bayar di Kasir',
                                 style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.w700,

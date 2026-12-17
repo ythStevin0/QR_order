@@ -417,24 +417,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
     String orderId,
     String reference,
   ) async {
-    await api.simulateQrisWebhook(reference);
-    final updated = await api.getOrderById(orderId);
-    registerConfirmedOrder(updated);
-    return updated;
-  }
-
-  Future<CustomerOrderModel> completeCashPayment(
-    String orderId,
-    int tenderedAmount,
-  ) async {
-    await api.payWithCash(orderId, tenderedAmount);
-    final updated = await api.getOrderById(orderId);
-    registerConfirmedOrder(updated);
-    return updated;
-  }
-
-  Future<CustomerOrderModel> completeEdcPayment(String orderId) async {
-    await api.payWithEdc(orderId);
+    await api.simulateQrisWebhook(orderId, reference);
     final updated = await api.getOrderById(orderId);
     registerConfirmedOrder(updated);
     return updated;

@@ -10,10 +10,10 @@ export default defineConfig({
   ],
   server: {
     port: 5173,
-    host: true,
+    host: process.env.QR_DEMO_LAN === '1' ? true : 'localhost',
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: `http://127.0.0.1:${process.env.BACKEND_PORT || 8080}`,
         changeOrigin: true,
       },
     },

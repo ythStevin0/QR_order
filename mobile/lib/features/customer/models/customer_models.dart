@@ -220,6 +220,8 @@ class CustomerPaymentModel {
   final String status;
   final int amount;
   final String qrString;
+  final String? qrImageUrl;
+  final bool simulation;
   final DateTime? expiresAt;
 
   const CustomerPaymentModel({
@@ -230,6 +232,8 @@ class CustomerPaymentModel {
     required this.status,
     required this.amount,
     required this.qrString,
+    this.qrImageUrl,
+    this.simulation = false,
     this.expiresAt,
   });
 
@@ -241,6 +245,8 @@ class CustomerPaymentModel {
       reference: json['reference'] as String? ?? '',
       status: json['status']?.toString() ?? 'PENDING',
       amount: (json['amount'] as num?)?.toInt() ?? 0,
+      qrImageUrl: json['qrImageUrl'] as String?,
+      simulation: json['simulation'] == true,
       qrString: json['qrString'] as String? ?? '',
       expiresAt: json['expiresAt'] != null
           ? DateTime.tryParse(json['expiresAt'] as String)?.toLocal()
