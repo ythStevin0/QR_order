@@ -14,6 +14,16 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class QrisGatewayTest {
     @Test
+    void requiresExplicitWebhookSecretAndRejectsDashboardRows() {
+        for (var mode : new QrisGateway.Mode[]{QrisGateway.Mode.SANDBOX, QrisGateway.Mode.LIVE}) {
+            assertThrows(IllegalStateException.class, () ->
+                    new QrisGateway(mode, RestClient.builder(), "s".repeat(32), ""));
+            assertThrows(IllegalStateException.class, () ->
+                    new QrisGateway(mode, RestClient.builder(), "Payment key | Active", "t".repeat(32)));
+        }
+    }
+
+    @Test
     void signatureIsBoundToOrderCodeAndExactAmount() throws Exception {
         String reference = "QR-" + "1".repeat(32);
         String secret = "test-only-signature-secret";

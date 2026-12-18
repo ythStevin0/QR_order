@@ -1,5 +1,41 @@
 # Keamanan QR Order setelah audit
 
+## Mulai dari Sandbox
+
+1. Di Midtrans Dashboard, periksa label lingkungan sebelum memilih **Settings → Access Keys → Payment**. Jika Signature Secret Key pernah dibagikan, regenerasi di lingkungan asalnya. Bila merchant sudah aktif, koordinasikan pembaruan seluruh penerima webhook dan rekonsiliasi notifikasi tertunda melalui status resmi. Jika kunci tersebut juga pernah menjadi Server Key lama, ganti kredensial API terkait dan cabut yang lama setelah migrasi. Jangan meneruskan kunci yang bocor ke aplikasi ini.
+2. Untuk QR Order pilih **Sandbox**. Gunakan Server Key khusus dengan akses pembuatan transaksi QRIS dan pembacaan status. Simpan nilai yang tampil saat pembuatan di pengelola rahasia. Nama kunci, tanggal, status atau Client Key tidak dapat dipakai untuk panggilan API server. Jangan mencabut kunci merchant lain hanya karena namanya terlihat.
+3. Sediakan database dan Redis uji terpisah. Atur variabel proses sesuai bagian Lingkungan. Peluncur PowerShell mensyaratkan nama database berakhiran `_sandbox`. Pastikan keystore PKCS12 memiliki sertifikat yang cocok dengan hostname API dan rantai tepercaya. Jangan memakai sertifikat latihan lokal untuk deployment.
+4. Dari `backend`, jalankan `mvn package`, lalu `powershell.exe -NoProfile -File .\start-sandbox.ps1`. Ketik kedua kunci Sandbox di prompt tersembunyi. Peluncur memasukkan nilai ke lingkungan proses Java tanpa menulis berkas kredensial. Jalankan di mesin tepercaya. Jangan membagikan dump proses atau XML laporan tes. Tambahkan `-Tunnel` hanya ketika konektor sudah disiapkan.
+5. Setelah alamat HTTPS publik siap, tetapkan **Payment Notification URL** ke `https://HOST_API/api/v1/payments/webhook` di Sandbox. Gunakan QRIS uji, cocokkan jumlah dan status di dashboard, serta pastikan hanya satu pembayaran lunas tercatat. Periksa riwayat pengiriman webhook. Uji lokal dengan respons tiruan tidak memvalidasi akun merchant.
+
+## Cloudflare untuk subdomain API khusus
+
+- Jika domain sudah dimiliki, ikuti [Onboard a domain](https://developers.cloudflare.com/fundamentals/manage-domains/add-site/). Audit DNS, termasuk MX dan TXT untuk email, sebelum mengganti nameserver. Jika belum punya domain, lanjutkan pengujian lokal. Jangan publikasikan profil `local`, server demo LAN, atau Actuator.
+- Gunakan mesin khusus yang tepercaya. Jalankan cloudflared pada host yang sama dengan API. Profil `sandbox,tunnel` atau `prod,tunnel` mengikat API ke `127.0.0.1`, mematikan penulisan ulang forwarded headers dan menerima satu IP literal dari `CF-Connecting-IP`. Proses lain di host tersebut juga dapat mengakses loopback. Jangan arahkan proxy lain ke port ini. Pertahankan firewall origin tertutup dari Internet.
+- Buat [tunnel yang dikelola lokal](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/configuration-file/) dan simpan berkas kredensial di luar repositori dengan izin terbatas. Dari akar proyek, ganti ketiga argumen contoh berikut. Gunakan Python 3.11+. Jika CA privat digunakan, tambahkan `--ca-file` dengan jalur sertifikat CA tepercaya.
+
+```powershell
+python ops/cloudflare_plan.py api.example.org UUID_TUNNEL C:\private\tunnel.json
+cloudflared tunnel --config ops/private/config.yml ingress validate
+cloudflared tunnel --config ops/private/config.yml ingress rule https://api.example.org/api/v1/payments/webhook
+```
+
+- Generator hanya menulis berkas baru di `ops/private`. Atur port API ke 8080. Tinjau `config.yml` dan `rules.json`. Di dashboard, tambahkan aturan WAF **Block** dan Cache Rule **Bypass cache** menggunakan expression masing-masing. Pertahankan aturan zona lain. WAF berlaku hanya pada subdomain API khusus. Jangan gunakan hostname frontend untuk aturan itu. Periksa Managed Rules, proteksi DDoS, serta aturan lain yang dapat memunculkan challenge interaktif pada webhook. Pertahankan autentikasi tanda tangan dan pemeriksaan status, tanpa aturan skip global.
+- Setelah validasi konfigurasi, arahkan DNS subdomain ke tunnel dan jalankan konektor sesuai panduan Cloudflare. Pastikan TLS antara browser, edge, dan origin diverifikasi. Periksa dua IP pelanggan berbeda, kuota per IP, akses SSE tanpa buffering, serta respons privat tanpa cache. Pastikan Actuator tidak dapat diakses lewat tunnel. Simpan ID perubahan DNS dan aturan untuk rollback. Jika perlu, hentikan konektor dan pulihkan hanya aturan serta DNS yang diubah.
+
+## Operasional dan pemulihan
+
+- Spring mengevaluasi metrik per proses setiap sekitar 60 detik. Ambang awal per interval adalah 20 respons 401/403, 10 respons 429, 5 respons 5xx, atau sekali fallback Redis. Log WARN bertanda `SECURITY_ALERT` dan counter `qr.security.alerts` berisi kategori agregat. Hubungkan log ke kanal operator sebelum rilis. Belum ada pengiriman notifikasi eksternal otomatis.
+- Gunakan volume terenkripsi dan direktori terbatas di luar Git. Contoh untuk Podman dan PostgreSQL 16 dengan nama default Compose, dari akar proyek. Sesuaikan `--container`, `--user` dan `--database` bila perlu. Pilih nama arsip baru setiap kali.
+
+```powershell
+python ops/postgres_backup.py backup D:\backup\order-YYYYMMDD.dump
+python ops/postgres_backup.py verify D:\backup\order-YYYYMMDD.dump
+```
+
+- Simpan arsip dan checksum di penyimpanan terlindungi terpisah. Verifikasi menggunakan arsip tepercaya saja. Skrip memeriksa SHA-256 dan memulihkan ke kontainer sementara tanpa jaringan, mengecek migrasi V13, indeks pembayaran, duplikasi dan relasi pesanan, lalu menghentikan kontainer. Peran, hak akses, rahasia, Redis dan sertifikat perlu dikelola terpisah. Untuk pemulihan nyata, hentikan penulisan, pulihkan ke database baru, verifikasi migrasi serta transaksi dengan merchant sebelum mengalihkan trafik. Pertahankan database lama untuk rollback. Jadwal backup, retensi, serta target waktu dan kehilangan data memerlukan keputusan operator.
+- Tambahkan `-Drill` pada perintah tes integrasi Windows di bawah untuk latihan dengan database sekali pakai, Python 3.11+, dan sertifikat uji PKCS12. Skrip menguji 100 pembacaan outlet melalui empat koneksi HTTPS di loopback. Ini hanya uji beban ringan. Ukur kembali dengan profil trafik toko sebelum menetapkan kapasitas.
+
 ## Lingkungan
 
 | Profil Spring | Pembayaran | Pengoperasian |
@@ -10,7 +46,7 @@
 
 - Atur `SPRING_PROFILES_ACTIVE` secara eksplisit. Di luar demo, siapkan `DB_PASS` dan `REDIS_PASSWORD` berbeda, masing-masing minimal 16 karakter, serta `JWT_SECRET` acak minimal 32 karakter. Simpan rahasia di pengelola rahasia lingkungan. Jangan menaruhnya di Git.
 - Pasang sertifikat dan kunci privat PKCS12 melalui `TLS_KEY_STORE` dan `TLS_KEY_STORE_PASSWORD`. Server memakai TLS 1.2 atau 1.3. Jika browser memakai origin berbeda, isi `APP_CORS_ORIGINS` dengan daftar origin HTTPS tepercaya yang dipisahkan koma. Hindari wildcard. Arahkan `/api/v1` web ke backend HTTPS dan nonaktifkan buffering SSE pada proxy.
-- Tetapkan `MIDTRANS_SERVER_KEY` dan, bila merchant memiliki kunci tanda tangan terpisah, `MIDTRANS_SIGNATURE_SECRET`. Saat kosong, aplikasi memakai server key untuk verifikasi. Daftarkan URL notifikasi HTTPS berakhiran `/api/v1/payments/webhook` pada akun merchant. Gunakan kredensial yang sesuai dengan profil.
+- Di luar profil lokal, tetapkan `MIDTRANS_SERVER_KEY` dan `MIDTRANS_SIGNATURE_SECRET` sesuai lingkungan merchant. Ambil kedua nilai dari [Access Keys](https://docs.midtrans.com/docs/access-keys). Backend mewajibkan keduanya secara eksplisit. Daftarkan URL notifikasi HTTPS berakhiran `/api/v1/payments/webhook` pada akun merchant. Jangan menyimpan kunci dalam Git, log, kode klien atau riwayat perintah.
 - Compose memublikasikan DB dan Redis hanya pada loopback. Periksa pemetaan port kontainer lama secara terpisah. Pastikan sandi aktual pada volume PostgreSQL lama cocok. Gunakan jaringan privat dan koneksi terenkripsi bila DB atau Redis berada di mesin lain.
 - Migrasi V8–V10 tetap utuh. Di luar `local`, setelah Flyway berjalan, akun admin, dapur dan kasir dengan hash demo bawaan dinonaktifkan dan sesinya dihapus. Akun yang sandinya sudah berubah dipertahankan. Siapkan staf dengan hash BCrypt unik dan peran per outlet lewat proses administrasi tepercaya sebelum membuka layanan. Periksa juga data katalog contoh.
 - Untuk demo Wi-Fi di jaringan tepercaya, gunakan build Flutter khusus `--dart-define=LOCAL_DEMO=true` dan `QR_DEMO_LAN=1` pada server demo. Skrip `start-qr-order.ps1` mengaktifkan akses LAN. Jangan gunakan skrip atau build ini di produksi. Untuk Android rilis, tentukan `--dart-define=API_BASE_URL=https://HOST/api/v1`.
