@@ -47,15 +47,19 @@ public class QrisGateway {
 
     QrisGateway(Mode mode, RestClient.Builder builder, String serverKey, String signatureSecret) {
         this.mode = mode;
-        this.signatureSecret = signatureSecret.isBlank() ? serverKey : signatureSecret;
-        if (mode != Mode.LOCAL && (serverKey.isBlank() || serverKey.length() < 16 ||
-                this.signatureSecret.length() < 16)) {
-            throw new IllegalStateException("Midtrans credentials required");
+        this.signatureSecret = signatureSecret;
+        if (mode != Mode.LOCAL && (!validCredential(serverKey) || !validCredential(signatureSecret))) {
+            throw new IllegalStateException("Set both MIDTRANS_SERVER_KEY and MIDTRANS_SIGNATURE_SECRET");
         }
         this.client = builder.baseUrl(mode == Mode.LIVE ? "https://api.midtrans.com/v2" :
                         "https://api.sandbox.midtrans.com/v2")
                 .defaultHeaders(h -> h.setBasicAuth(serverKey, ""))
                 .build();
+    }
+
+    private static boolean validCredential(String value) {
+        return value.length() >= 16 && !value.contains("|") &&
+                value.chars().noneMatch(Character::isWhitespace);
     }
 
     public boolean local() { return mode == Mode.LOCAL; }

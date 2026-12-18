@@ -20,6 +20,10 @@
 *.pfx
 *.jks
 *.key
+*.dump
+*.dump.sha256
+*.pem
+ops/private/
 
 # IDEs & Editors
 .idea/

@@ -1,0 +1,4 @@
+# cloudflared is the only ingress, on the same trusted host as the API.
+server:
+  address: 127.0.0.1
+  forward-headers-strategy: none

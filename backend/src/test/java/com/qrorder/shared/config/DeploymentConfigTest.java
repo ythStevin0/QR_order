@@ -28,7 +28,17 @@ class DeploymentConfigTest {
         assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
         env.withProperty("server.ssl.enabled", "true");
         assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.LIVE));
-        env.withProperty("app.cors.origins", "*");
+        for (String origin : new String[]{"*", "http://example.org", "https://example.org/path"}) {
+            env.withProperty("app.cors.origins", origin);
+            assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
+        }
+        env.withProperty("app.cors.origins", "https://example.org");
+        env.setActiveProfiles("prod", "tunnel");
+        env.withProperty("server.address", "0.0.0.0").withProperty("server.forward-headers-strategy", "none");
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
+        env.withProperty("server.address", "127.0.0.1");
+        assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.LIVE));
+        env.withProperty("server.forward-headers-strategy", "framework");
         assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
     }
 }

@@ -1,5 +1,7 @@
 package com.qrorder.shared.ratelimit;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -21,8 +23,11 @@ public class RedisRateLimiter {
     private final Map<String, Window> local = new HashMap<>();
     private final RedisTemplate<String, Object> redis;
 
-    public RedisRateLimiter(RedisTemplate<String, Object> redis) {
+    private final Counter fallbacks;
+
+    public RedisRateLimiter(RedisTemplate<String, Object> redis, MeterRegistry registry) {
         this.redis = redis;
+        fallbacks = registry.counter("qr.ratelimit.fallback");
     }
 
     public boolean isAllowed(String key, int maxRequests, int windowSeconds) {
@@ -32,6 +37,7 @@ public class RedisRateLimiter {
         } catch (org.springframework.dao.DataAccessException unavailable) {
             // Keep enforcing a bounded local window during Redis outages.
         }
+        fallbacks.increment();
         return checkLocal(key, maxRequests, windowSeconds);
     }
 

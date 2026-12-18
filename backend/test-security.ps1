@@ -1,6 +1,10 @@
 # Run in a child PowerShell process. Both databases use temporary, loopback-only containers.
-param([switch]$Browser)
+param([switch]$Browser, [switch]$Drill)
 $ErrorActionPreference = 'Stop'
+if ($Browser -and $Drill) { throw 'Run browser and recovery tests separately.' }
+foreach ($name in 'MIDTRANS_SERVER_KEY','MIDTRANS_SIGNATURE_SECRET','SPRING_APPLICATION_JSON') {
+    [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+}
 Set-Location -LiteralPath $PSScriptRoot
 $env:QR_TEST_PASSWORD = [guid]::NewGuid().ToString('N')
 $env:POSTGRES_PASSWORD = $env:QR_TEST_PASSWORD
@@ -63,8 +67,16 @@ try {
         }
     }
     if (!$Browser) {
-        mvn -B test "-Dtest=SecurityIntegrationIT,SandboxSecurityIT"
+        if ($Drill) {
+            mvn -B package "-Dtest=SecurityIntegrationIT,SandboxSecurityIT"
+        } else {
+            mvn -B test "-Dtest=SecurityIntegrationIT,SandboxSecurityIT"
+        }
         if ($LASTEXITCODE -ne 0) { throw 'Security integration tests failed' }
+        if ($Drill) {
+            python -B ..\ops\local_drill.py $pg
+            if ($LASTEXITCODE -ne 0) { throw 'Recovery or HTTPS drill failed' }
+        }
     } else {
         mvn -B package -DskipTests
         if ($LASTEXITCODE -ne 0) { throw 'Could not package backend' }

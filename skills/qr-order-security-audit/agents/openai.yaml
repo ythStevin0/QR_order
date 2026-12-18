@@ -1,0 +1,4 @@
+interface:
+  display_name: "QR Order Security Audit"
+  short_description: "Tinjau kontrol keamanan QR Order dan bukti tes"
+  default_prompt: "Gunakan $qr-order-security-audit untuk meninjau perubahan QR Order terhadap origin/staging dan rangkum bukti tes yang tersedia."

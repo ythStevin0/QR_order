@@ -1,6 +1,7 @@
 package com.qrorder.shared.ratelimit;
 
 import org.junit.jupiter.api.DisplayName;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -21,7 +22,7 @@ class RedisRateLimiterTest {
         RedisTemplate<String, Object> redisTemplate = Mockito.mock(RedisTemplate.class);
         when(redisTemplate.<Long>execute(any(), eq(List.of("ratelimit:ip_1")), eq(60)))
                 .thenReturn(1L, 3L);
-        RedisRateLimiter limiter = new RedisRateLimiter(redisTemplate);
+        RedisRateLimiter limiter = new RedisRateLimiter(redisTemplate, new SimpleMeterRegistry());
 
         boolean allowed1 = limiter.isAllowed("ip_1", 2, 60);
         assertThat(allowed1).isTrue();
@@ -39,11 +40,13 @@ class RedisRateLimiterTest {
         when(redisTemplate.<Long>execute(any(), eq(List.of("ratelimit:fallback_key")), eq(60)))
                 .thenThrow(new RedisConnectionFailureException("Redis connection refused"));
 
-        RedisRateLimiter limiter = new RedisRateLimiter(redisTemplate);
+        var registry = new SimpleMeterRegistry();
+        RedisRateLimiter limiter = new RedisRateLimiter(redisTemplate, registry);
 
         // Should use in-memory fallback
         assertThat(limiter.isAllowed("fallback_key", 2, 60)).isTrue();
         assertThat(limiter.isAllowed("fallback_key", 2, 60)).isTrue();
         assertThat(limiter.isAllowed("fallback_key", 2, 60)).isFalse(); // 3rd request blocked by fallback
+        assertThat(registry.get("qr.ratelimit.fallback").counter().count()).isEqualTo(3);
     }
 }
