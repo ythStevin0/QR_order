@@ -1,6 +1,16 @@
 # QR_order
 Pemesanan Meja &amp; Take Away
 
+## Backend lokal di Windows
+
+Untuk instalasi Podman yang memakai PostgreSQL di port 5433 dan Redis di port 6379, jalankan dari akar proyek.
+
+```powershell
+powershell.exe -NoProfile -File .\backend\start-local.ps1
+```
+
+Skrip memilih `qrorder-local-5433` jika tersedia atau `qrorder-pg-5433` pada instalasi lama. Gunakan hanya satu server PostgreSQL untuk satu volume data. Skrip memeriksa port dan menjalankan profil `local` dengan pembayaran simulasi. Cek [kesehatan backend](http://127.0.0.1:8080/actuator/health). Tanpa profil lokal, Spring memerlukan keystore TLS dan kredensial lingkungan yang sesuai.
+
 ## Login staf dan akses per outlet
 
 Untuk demo, aktifkan PostgreSQL dan Redis lalu tetapkan `$env:SPRING_PROFILES_ACTIVE='local'` di PowerShell sebelum menjalankan `mvn spring-boot:run` dari `backend`. Compose memerlukan `DB_PASS` dan `REDIS_PASSWORD`. Ekspor nilai yang sama ke proses Spring Boot. File `.env` Compose tidak otomatis dibaca Maven. Jangan mengganti sandi volume PostgreSQL yang sudah ada hanya dengan mengubah variabel.
