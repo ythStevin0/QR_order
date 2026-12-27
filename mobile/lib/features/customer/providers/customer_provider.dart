@@ -16,7 +16,6 @@ class CustomerState {
   final OutletContextModel? outletContext;
   final List<CustomerMenuItem> menuItems;
   final bool isLoadingMenu;
-  final bool isOfflineFallback;
   final String selectedCategory;
   final String searchQuery;
   final Set<int> favoriteIds;
@@ -37,10 +36,9 @@ class CustomerState {
     this.outletContext,
     this.menuItems = const [],
     this.isLoadingMenu = false,
-    this.isOfflineFallback = false,
     this.selectedCategory = 'Semua',
     this.searchQuery = '',
-    this.favoriteIds = const {3, 4},
+    this.favoriteIds = const {},
     this.selectedTabIndex = 0,
     this.cart = const [],
     this.activeOrder,
@@ -61,7 +59,6 @@ class CustomerState {
     bool clearOutletContext = false,
     List<CustomerMenuItem>? menuItems,
     bool? isLoadingMenu,
-    bool? isOfflineFallback,
     String? selectedCategory,
     String? searchQuery,
     Set<int>? favoriteIds,
@@ -85,7 +82,6 @@ class CustomerState {
           clearOutletContext ? null : (outletContext ?? this.outletContext),
       menuItems: menuItems ?? this.menuItems,
       isLoadingMenu: isLoadingMenu ?? this.isLoadingMenu,
-      isOfflineFallback: isOfflineFallback ?? this.isOfflineFallback,
       selectedCategory: selectedCategory ?? this.selectedCategory,
       searchQuery: searchQuery ?? this.searchQuery,
       favoriteIds: favoriteIds ?? this.favoriteIds,
@@ -200,13 +196,12 @@ class CustomerNotifier extends Notifier<CustomerState> {
       tableNumber: state.hasScannedContext ? state.tableNumber : '',
     );
 
-    if (state.hasScannedContext && result.invalidContextError != null) {
+    if (result.invalidContextError != null) {
       state = state.copyWith(
         clearOutletContext: true,
         menuItems: const [],
         availableTables: result.availableTables,
         isLoadingMenu: false,
-        isOfflineFallback: result.isOfflineFallback,
         contextError: result.invalidContextError,
       );
       return;
@@ -217,7 +212,6 @@ class CustomerNotifier extends Notifier<CustomerState> {
       menuItems: result.menu,
       availableTables: result.availableTables,
       isLoadingMenu: false,
-      isOfflineFallback: result.isOfflineFallback,
       clearContextError: true,
     );
   }
@@ -238,6 +232,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
 
     state = state.copyWith(
       outletId: parsed.outletId,
+      cart: parsed.outletId == state.outletId ? state.cart : const [],
       orderType: parsed.orderType,
       tableNumber: parsed.tableNumber,
       hasScannedContext: true,
@@ -254,10 +249,11 @@ class CustomerNotifier extends Notifier<CustomerState> {
     if (result.invalidContextError != null) {
       state = state.copyWith(
         hasScannedContext: false,
+        clearOutletContext: true,
+        menuItems: const [],
         tableNumber: '',
         availableTables: result.availableTables,
         isLoadingMenu: false,
-        isOfflineFallback: result.isOfflineFallback,
         contextError: result.invalidContextError,
       );
       return false;
@@ -268,7 +264,6 @@ class CustomerNotifier extends Notifier<CustomerState> {
       menuItems: result.menu,
       availableTables: result.availableTables,
       isLoadingMenu: false,
-      isOfflineFallback: result.isOfflineFallback,
       clearContextError: true,
     );
     return true;
@@ -413,17 +408,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
     return api.createQrisPayment(orderId);
   }
 
-  Future<CustomerOrderModel> completeQrisSandbox(
-    String orderId,
-    String reference,
-  ) async {
-    await api.simulateQrisWebhook(orderId, reference);
-    final updated = await api.getOrderById(orderId);
-    registerConfirmedOrder(updated);
-    return updated;
-  }
-
-  void registerConfirmedOrder(CustomerOrderModel order) {
+  void trackOrder(CustomerOrderModel order) {
     final history = [
       order,
       ...state.recentOrders.where((o) => o.id != order.id),
@@ -449,6 +434,11 @@ class CustomerNotifier extends Notifier<CustomerState> {
     if (current == null || current.id.isEmpty) return;
     try {
       final latest = await api.getOrderById(current.id);
+      if (!ref.mounted ||
+          state.activeOrder?.id != latest.id ||
+          latest.version < state.activeOrder!.version) {
+        return;
+      }
       final updatedHistory = state.recentOrders
           .map((o) => o.id == latest.id ? latest : o)
           .toList();

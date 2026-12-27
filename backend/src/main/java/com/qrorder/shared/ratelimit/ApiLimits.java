@@ -30,7 +30,7 @@ public class ApiLimits implements WebMvcConfigurer, HandlerInterceptor {
         int max = path.endsWith("/auth/login") ? 30
                 : path.endsWith("/payments/webhook") ? 600
                 : path.endsWith("/stream") ? 60
-                : path.endsWith("/payment") || path.endsWith("/simulate") ? 30
+                : path.endsWith("/payment") ? 30
                 : "POST".equals(request.getMethod()) && path.endsWith("/orders") ? 20 : 300;
         String bucket = "api:" + request.getMethod() + ":" + path + ":" + request.getRemoteAddr();
         if (limiter.isAllowed(bucket, max, 60)) return true;

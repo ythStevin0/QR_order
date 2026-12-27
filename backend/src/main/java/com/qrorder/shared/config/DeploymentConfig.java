@@ -5,7 +5,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -13,27 +12,29 @@ import java.net.URI;
 
 @Configuration
 public class DeploymentConfig {
+    public static final String DEFAULT_PASSWORD_HASH = "$2a$10$ekUCnu/ho87YRxyHSwBEtOGga1ygtRnmiOcc.IoK3syx6RmTb1Dqa";
+
     public DeploymentConfig(Environment env, @Value("${app.qris.mode:SANDBOX}") QrisGateway.Mode mode) {
         boolean local = env.matchesProfiles("local");
-        if (local && (env.getActiveProfiles().length != 1 || mode != QrisGateway.Mode.LOCAL)) {
-            throw new IllegalStateException("Use the local profile alone with demo payments");
+        if (local && (env.getActiveProfiles().length != 1 || mode != QrisGateway.Mode.DISABLED)) {
+            throw new IllegalStateException("Local profile only supports counter payments");
+        }
+        if (!env.getProperty("spring.flyway.enabled", Boolean.class, true)) {
+            throw new IllegalStateException("Flyway required for staff account isolation");
         }
         if (local) return;
-        if (env.matchesProfiles("prod") && env.matchesProfiles("sandbox")) {
-            throw new IllegalStateException("Select either sandbox or prod");
+        boolean production = env.matchesProfiles("prod");
+        if (production == env.matchesProfiles("sandbox")) {
+            throw new IllegalStateException("Select an explicit profile: local, sandbox, or prod");
+        }
+        if (production ? mode == QrisGateway.Mode.SANDBOX : mode != QrisGateway.Mode.SANDBOX) {
+            throw new IllegalStateException("Payment mode incompatible with deployment profile");
         }
         if (env.matchesProfiles("tunnel") &&
                 (!"127.0.0.1".equals(env.getProperty("server.address")) ||
                  !"none".equalsIgnoreCase(env.getProperty("server.forward-headers-strategy")) ||
                  !env.matchesProfiles("sandbox", "prod"))) {
             throw new IllegalStateException("Tunnel requires sandbox or prod, loopback and no forwarded header rewriting");
-        }
-        if (mode == QrisGateway.Mode.LOCAL || (env.matchesProfiles("prod") && mode != QrisGateway.Mode.LIVE)
-                || (!env.matchesProfiles("prod") && mode == QrisGateway.Mode.LIVE)) {
-            throw new IllegalStateException("Payment mode incompatible with deployment profile");
-        }
-        if (!env.getProperty("spring.flyway.enabled", Boolean.class, true)) {
-            throw new IllegalStateException("Flyway required for demo account isolation");
         }
         String origins = env.getProperty("app.cors.origins", "");
         if (!origins.isBlank()) {
@@ -63,19 +64,18 @@ public class DeploymentConfig {
     // Runs after both fresh and existing Flyway schemas, before the API starts.
     // Only revoke credentials distributed with this project. Preserve changed accounts.
     @Bean
-    @Profile("!local")
-    FlywayMigrationStrategy disableDemoLogins() {
+    FlywayMigrationStrategy disableDefaultLogins() {
         return flyway -> {
             flyway.migrate();
             new JdbcTemplate(flyway.getConfiguration().getDataSource()).update("""
                     WITH disabled AS (
                         UPDATE staff_user SET is_active = false
                         WHERE username IN ('admin', 'kitchen1', 'cashier1')
-                        AND password_hash = '$2a$10$ekUCnu/ho87YRxyHSwBEtOGga1ygtRnmiOcc.IoK3syx6RmTb1Dqa'
+                        AND password_hash = ?
                         RETURNING id
                     )
                     DELETE FROM staff_session WHERE staff_id IN (SELECT id FROM disabled)
-                    """);
+                    """, DEFAULT_PASSWORD_HASH);
         };
     }
 }

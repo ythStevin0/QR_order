@@ -6,7 +6,6 @@ import type {
   PaymentResponse,
   WebResponse,
 } from '../types/api';
-import { mockApi } from './mockData';
 import { randomSecret } from '../utils/format';
 
 // One secret per checkout. Never place credentials in the URL or an SSE query string.
@@ -18,12 +17,6 @@ function guestHeaders(orderId: string) {
 }
 
 const BASE_URL = '/api/v1';
-
-const isMockMode = import.meta.env.DEV && import.meta.env.VITE_DEMO === 'true';
-
-export function isUsingMock(): boolean {
-  return isMockMode;
-}
 
 class ApiHttpError extends Error {
   status: number;
@@ -38,7 +31,6 @@ async function fetchJson<T>(
   url: string,
   options?: RequestInit
 ): Promise<T> {
-  if (isMockMode) throw new Error('FORCE_MOCK');
   const response = await fetch(url, {
     ...options,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...options?.headers },
@@ -54,52 +46,32 @@ async function fetchJson<T>(
 export const api = {
   // 1. Context APIs
   async getOutletContext(outletId: number): Promise<TableContext> {
-    try {
-      return await fetchJson<TableContext>(`${BASE_URL}/outlets/${outletId}`);
-    } catch (err) {
-      if (isMockMode) return mockApi.getOutletContext(outletId);
-      throw err;
-    }
+    return await fetchJson<TableContext>(`${BASE_URL}/outlets/${outletId}`);
   },
 
   async getTableContext(outletId: number, tableNumber: string): Promise<TableContext> {
-    try {
-      return await fetchJson<TableContext>(
-        `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`
-      );
-    } catch (err) {
-      if (isMockMode) return mockApi.getTableContext(outletId, tableNumber);
-      throw err;
-    }
+    return await fetchJson<TableContext>(
+      `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`
+    );
   },
 
   // 2. Menu Catalog
   async getActiveMenu(outletId: number): Promise<MenuItem[]> {
-    try {
-      return await fetchJson<MenuItem[]>(`${BASE_URL}/outlets/${outletId}/menu`);
-    } catch (err) {
-      if (isMockMode) return mockApi.getActiveMenu(outletId);
-      throw err;
-    }
+    return await fetchJson<MenuItem[]>(`${BASE_URL}/outlets/${outletId}/menu`);
   },
 
   // 3. Ordering
   async createOrder(request: CreateOrderRequest): Promise<OrderResponse> {
-    try {
-      const body = JSON.stringify(request);
-      if (pending?.body !== body) pending = { body, key: randomSecret(), token: randomSecret() };
-      const { key, token } = pending;
-      const order = await fetchJson<OrderResponse>(BASE_URL + '/orders', {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key, 'X-Order-Token': token },
-        body,
-      });
-      sessionStorage.setItem('qr_order_access', JSON.stringify({ id: order.id, token }));
-      return order;
-    } catch (err) {
-      if (isMockMode) return mockApi.createOrder(request);
-      throw err;
-    }
+    const body = JSON.stringify(request);
+    if (pending?.body !== body) pending = { body, key: randomSecret(), token: randomSecret() };
+    const { key, token } = pending;
+    const order = await fetchJson<OrderResponse>(BASE_URL + '/orders', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': key, 'X-Order-Token': token },
+      body,
+    });
+    sessionStorage.setItem('qr_order_access', JSON.stringify({ id: order.id, token }));
+    return order;
   },
 
   finishCheckout() {
@@ -107,36 +79,16 @@ export const api = {
   },
 
   async getOrderById(orderId: string): Promise<OrderResponse> {
-    try {
-      return await fetchJson<OrderResponse>(`${BASE_URL}/orders/${orderId}`, { headers: guestHeaders(orderId) });
-    } catch (err) {
-      if (isMockMode) return mockApi.getOrderById(orderId);
-      throw err;
-    }
+    return await fetchJson<OrderResponse>(`${BASE_URL}/orders/${orderId}`, { headers: guestHeaders(orderId) });
   },
 
   // 4. Payment
-  async createPayment(orderId: string, provider: 'MIDTRANS' | 'XENDIT' = 'MIDTRANS'): Promise<PaymentResponse> {
-    try {
-      return await fetchJson<PaymentResponse>(`${BASE_URL}/orders/${orderId}/payment`, {
-        method: 'POST',
-        headers: guestHeaders(orderId),
-        body: JSON.stringify({ provider }),
-      });
-    } catch (err) {
-      if (isMockMode) return mockApi.createPayment(orderId);
-      throw err;
-    }
-  },
-
-  async simulatePaymentWebhook(orderId: string, reference: string): Promise<void> {
-    if (isMockMode) return mockApi.simulatePaymentWebhook(reference);
-    const response = await fetch(BASE_URL + '/orders/' + orderId + '/payment/simulate', {
+  async createPayment(orderId: string, provider: 'MIDTRANS' = 'MIDTRANS'): Promise<PaymentResponse> {
+    return await fetchJson<PaymentResponse>(`${BASE_URL}/orders/${orderId}/payment`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...guestHeaders(orderId) },
-      body: JSON.stringify({ reference }),
+      headers: guestHeaders(orderId),
+      body: JSON.stringify({ provider }),
     });
-    if (!response.ok) throw new ApiHttpError(response.status, 'Simulasi ditolak');
   },
 
   // 6. SSE Real-time Order Stream
@@ -145,10 +97,6 @@ export const api = {
     onStatusUpdate: (order: OrderResponse) => void,
     onError?: (error: Event) => void
   ): () => void {
-    if (isMockMode) {
-      return mockApi.subscribeOrderStatus(orderId, onStatusUpdate);
-    }
-
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;

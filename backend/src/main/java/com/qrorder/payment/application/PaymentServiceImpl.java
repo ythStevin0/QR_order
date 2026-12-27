@@ -29,7 +29,6 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import com.qrorder.payment.infrastructure.QrisGateway;
 import com.qrorder.payment.infrastructure.QrisGateway.Result;
-import org.springframework.security.access.AccessDeniedException;
 import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.util.UUID;
@@ -76,6 +75,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Override
     @Transactional(noRollbackFor = QrisGateway.Unavailable.class)
     public PaymentResponse createPayment(UUID orderId, CreatePaymentRequest request) {
+        if (!gateway.enabled()) throw new BadRequestException("QRIS tidak tersedia. Silakan bayar di kasir.");
         Order order = lockOrder(orderId);
         if (request.provider() != PaymentProvider.MIDTRANS || order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BadRequestException("QRIS unavailable for this order or provider");
@@ -83,35 +83,19 @@ public class PaymentServiceImpl implements PaymentService {
         for (Payment pending : paymentRepository.findByOrderIdAndStatus(orderId, PaymentStatus.PENDING)) {
             if (pending instanceof QrisPayment qr && qr.getExpiresAt() != null &&
                     Instant.now().isBefore(qr.getExpiresAt()) &&
-                    ((gateway.local() && qr.getReference().startsWith("DEMO-")) ||
-                    (!gateway.local() && qr.getReference().startsWith("QR-") && qr.getInvoiceUrl() != null))) {
-                return PaymentResponse.from(qr, qr.getQrString());
+                    qr.getReference().startsWith("QR-") && gateway.acceptsImage(qr.getInvoiceUrl())) {
+                return PaymentResponse.from(qr);
             }
             throw new QrisGateway.Unavailable();
         }
 
-        String reference = (gateway.local() ? "DEMO-" : "QR-") + orderId.toString().replace("-", "");
+        String reference = "QR-" + orderId.toString().replace("-", "");
         Instant expiresAt = Instant.now().plus(15, ChronoUnit.MINUTES);
-        String qr = gateway.local() ? "DEMO ONLY " + reference : null;
         QrisPayment payment = new QrisPayment(order, PaymentProvider.MIDTRANS, reference, order.getTotal(),
-                expiresAt, qr, null, null);
+                expiresAt, null, null, null);
         paymentRepository.saveAndFlush(payment);
-        if (!gateway.local()) payment.setInvoiceUrl(gateway.charge(reference, order.getTotal()));
-        return PaymentResponse.from(payment, qr);
-    }
-
-    @Override
-    @Transactional
-    public void simulate(UUID orderId, String reference) {
-        if (!gateway.local() || !reference.startsWith("DEMO-")) throw new AccessDeniedException("Unavailable");
-        Order order = lockOrder(orderId);
-        Payment payment = paymentRepository.findByReference(reference)
-                .filter(p -> p instanceof QrisPayment && p.getOrder().getId().equals(orderId))
-                .orElseThrow(() -> new AccessDeniedException("Unavailable"));
-        if (payment.getExpiresAt() == null || !Instant.now().isBefore(payment.getExpiresAt())) {
-            throw new BadRequestException("Payment expired");
-        }
-        applyResult(order, payment, Result.SETTLED);
+        payment.setInvoiceUrl(gateway.charge(reference, order.getTotal()));
+        return PaymentResponse.from(payment);
     }
 
     @Override
@@ -139,13 +123,6 @@ public class PaymentServiceImpl implements PaymentService {
             throw new BadRequestException("Payment mismatch");
         }
         if (payment.getStatus() != PaymentStatus.PENDING) return;
-        if (gateway.local()) {
-            if (notifiedAmount == null && reference.startsWith("DEMO-") &&
-                    !payment.getExpiresAt().isAfter(Instant.now())) {
-                applyResult(order, payment, Result.EXPIRED);
-            }
-            return;
-        }
         applyResult(order, payment, gateway.status(reference, payment.getAmount()));
     }
 
@@ -178,11 +155,8 @@ public class PaymentServiceImpl implements PaymentService {
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BadRequestException("Order cannot accept payment");
         }
-        for (Payment pending : paymentRepository.findByOrderIdAndStatus(id, PaymentStatus.PENDING)) {
-            if (!gateway.local() || !pending.getReference().startsWith("DEMO-")) {
-                throw new BadRequestException("QRIS masih aktif. Tunggu konfirmasi penyedia sebelum menerima pembayaran lain.");
-            }
-            pending.markExpired();
+        if (!paymentRepository.findByOrderIdAndStatus(id, PaymentStatus.PENDING).isEmpty()) {
+            throw new BadRequestException("QRIS masih aktif. Tunggu konfirmasi penyedia sebelum menerima pembayaran lain.");
         }
         return order;
     }

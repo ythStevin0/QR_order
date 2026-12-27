@@ -21,13 +21,14 @@ import java.util.Map;
 
 @Component
 public class QrisGateway {
-    public enum Mode { LOCAL, SANDBOX, LIVE }
+    public enum Mode { DISABLED, SANDBOX, LIVE }
     public enum Result { PENDING, SETTLED, EXPIRED }
 
     public static class Unavailable extends RuntimeException {}
 
     private final RestClient client;
     private final String signatureSecret;
+    private final String apiBase;
     private final Mode mode;
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -48,11 +49,11 @@ public class QrisGateway {
     QrisGateway(Mode mode, RestClient.Builder builder, String serverKey, String signatureSecret) {
         this.mode = mode;
         this.signatureSecret = signatureSecret;
-        if (mode != Mode.LOCAL && (!validCredential(serverKey) || !validCredential(signatureSecret))) {
+        if (mode != Mode.DISABLED && (!validCredential(serverKey) || !validCredential(signatureSecret))) {
             throw new IllegalStateException("Set both MIDTRANS_SERVER_KEY and MIDTRANS_SIGNATURE_SECRET");
         }
-        this.client = builder.baseUrl(mode == Mode.LIVE ? "https://api.midtrans.com/v2" :
-                        "https://api.sandbox.midtrans.com/v2")
+        this.apiBase = mode == Mode.LIVE ? "https://api.midtrans.com/v2" : "https://api.sandbox.midtrans.com/v2";
+        this.client = builder.baseUrl(apiBase)
                 .defaultHeaders(h -> h.setBasicAuth(serverKey, ""))
                 .build();
     }
@@ -62,10 +63,10 @@ public class QrisGateway {
                 value.chars().noneMatch(Character::isWhitespace);
     }
 
-    public boolean local() { return mode == Mode.LOCAL; }
+    public boolean enabled() { return mode != Mode.DISABLED; }
 
     public void authenticate(PaymentWebhookRequest notification) {
-        if (local()) throw new UnauthorizedException("Webhook disabled");
+        if (!enabled()) throw new UnauthorizedException("Webhook disabled");
         String signed = notification.reference() + notification.statusCode() +
                 notification.grossAmount() + signatureSecret;
         try {
@@ -78,8 +79,13 @@ public class QrisGateway {
         }
     }
 
+    public boolean acceptsImage(String url) {
+        return enabled() && url != null && url.startsWith(apiBase + "/qris/") &&
+                url.substring(apiBase.length()).matches("/qris/[A-Za-z0-9_-]+/qr-code");
+    }
+
     public String charge(String reference, long amount) {
-        if (local()) throw new Unavailable();
+        if (!enabled()) throw new Unavailable();
         try {
             JsonNode body = client.post().uri("/charge").contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("payment_type", "qris",
@@ -90,7 +96,7 @@ public class QrisGateway {
             for (JsonNode action : body.path("actions")) {
                 String url = action.path("url").asText();
                 if ("generate-qr-code".equals(action.path("name").asText()) &&
-                        url.matches("https://api(?:[.]sandbox)?[.]midtrans[.]com/v2/qris/[A-Za-z0-9_-]+/qr-code")) {
+                        acceptsImage(url)) {
                     return url;
                 }
             }
@@ -101,7 +107,7 @@ public class QrisGateway {
     }
 
     public Result status(String reference, long amount) {
-        if (local() || !reference.matches("QR-[a-f0-9]{32}")) throw new Unavailable();
+        if (!enabled() || !reference.matches("QR-[a-f0-9]{32}")) throw new Unavailable();
         try {
             JsonNode body = client.get().uri("/{reference}/status", reference).retrieve().body(JsonNode.class);
             return validate(body, reference, amount);

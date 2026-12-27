@@ -24,6 +24,18 @@ class QrisGatewayTest {
     }
 
     @Test
+    void liveAndCounterCheckoutsRejectSandboxImages() {
+        var live = new QrisGateway(QrisGateway.Mode.LIVE, RestClient.builder(),
+                "test-only-server-key", "test-only-signature-secret");
+        var disabled = new QrisGateway(QrisGateway.Mode.DISABLED, RestClient.builder(), "", "");
+        String image = "https://api.midtrans.com/v2/qris/transaction/qr-code";
+        assertTrue(live.acceptsImage(image));
+        assertFalse(live.acceptsImage("https://api.sandbox.midtrans.com/v2/qris/transaction/qr-code"));
+        assertFalse(disabled.acceptsImage(image));
+        assertThrows(QrisGateway.Unavailable.class, () -> disabled.charge("ref", 1000));
+    }
+
+    @Test
     void signatureIsBoundToOrderCodeAndExactAmount() throws Exception {
         String reference = "QR-" + "1".repeat(32);
         String secret = "test-only-signature-secret";

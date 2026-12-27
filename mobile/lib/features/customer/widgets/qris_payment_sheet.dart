@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
-import '../../../core/utils/qr_code_matrix.dart';
 import '../models/customer_models.dart';
 import '../providers/customer_provider.dart';
 
@@ -27,7 +26,7 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
   Timer? _countdownTimer;
   Timer? _pollTimer;
   int _secondsLeft = 15 * 60;
-  bool _isSimulating = false;
+  bool _checking = false;
   String? _errorText;
 
   @override
@@ -57,40 +56,29 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
   }
 
   Future<void> _checkOrderStatus() async {
+    if (_checking) return;
+    _checking = true;
     try {
       final latest = await ref
           .read(customerApiServiceProvider)
           .getOrderById(widget.order.id);
-      if (latest.status == 'CANCELLED' && mounted) {
+      if (!mounted ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          latest.id != widget.order.id ||
+          latest.total != widget.order.total) {
+        return;
+      }
+      if (_errorText != null) setState(() => _errorText = null);
+      if (latest.status == 'CANCELLED') {
         ref.read(customerApiServiceProvider).finishCheckout();
         Navigator.of(context).pop();
-      } else if (latest.status != 'PENDING_PAYMENT' && mounted) {
+      } else if (const {'PAID', 'PREPARING', 'READY', 'COMPLETED'}.contains(latest.status)) {
         Navigator.of(context).pop(latest);
       }
     } catch (_) {
-      // Ignore transient poll errors
-    }
-  }
-
-  Future<void> _simulatePayment() async {
-    setState(() {
-      _isSimulating = true;
-      _errorText = null;
-    });
-    try {
-      final api = ref.read(customerApiServiceProvider);
-      await api.simulateQrisWebhook(widget.order.id, widget.payment.reference);
-      final latest = await api.getOrderById(widget.order.id);
-      if (mounted) {
-        Navigator.of(context).pop(latest);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isSimulating = false;
-          _errorText = 'Gagal simulasi webhook: $e';
-        });
-      }
+      if (mounted) setState(() => _errorText = 'Status belum diterima. Kami akan memeriksa lagi.');
+    } finally {
+      _checking = false;
     }
   }
 
@@ -143,7 +131,7 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
                   ),
                   SizedBox(width: 6),
                   Text(
-                    'QRIS Pembayaran Instan',
+                    'Pembayaran QRIS',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -193,8 +181,9 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
                       widget.payment.qrImageUrl!,
                       width: 176,
                       height: 176,
+                      errorBuilder: (_, _, _) => const Text('QRIS gagal dimuat. Periksa koneksi dan buka ulang.'),
                     )
-                  : RealQrCodeWidget(data: widget.payment.qrString, size: 176),
+                  : const Text('Kode QRIS belum tersedia.'),
             ),
             const SizedBox(height: 8),
             Text(
@@ -241,41 +230,6 @@ class _QrisPaymentSheetState extends ConsumerState<QrisPaymentSheet> {
                 style: const TextStyle(fontSize: 12, color: Colors.red),
               ),
             ],
-            const SizedBox(height: 16),
-            if (widget.payment.simulation)
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton.icon(
-                  onPressed: (_isSimulating || isExpired)
-                      ? null
-                      : _simulatePayment,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF16A34A),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  icon: _isSimulating
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.auto_awesome_rounded, size: 18),
-                  label: Text(
-                    _isSimulating
-                        ? 'Memproses Webhook...'
-                        : 'Simulasi Bayar Berhasil (Mode Demo)',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -385,6 +339,12 @@ class OrderStatusTrackerSheet extends ConsumerWidget {
               ),
             ),
             const SizedBox(height: 16),
+            if (order.status == 'PENDING_PAYMENT')
+              Text('Menunggu pembayaran • Kode ${order.id.substring(0, 8).toUpperCase()}',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+            if (order.status == 'CANCELLED')
+              const Text('Pesanan dibatalkan.')
+            else
             ...List.generate(steps.length, (i) {
               final (_, title, desc) = steps[i];
               final isDone = currentIdx > i;

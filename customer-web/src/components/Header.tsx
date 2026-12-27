@@ -7,7 +7,6 @@ interface HeaderProps {
   orderType: 'DINE_IN' | 'TAKE_AWAY';
   activeOrderId?: string | null;
   onViewActiveOrder?: () => void;
-  isDemo?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -15,17 +14,9 @@ export const Header: React.FC<HeaderProps> = ({
   orderType,
   activeOrderId,
   onViewActiveOrder,
-  isDemo = false,
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-stone-200/80 shadow-xs">
-      {/* Demo Mode Notice */}
-      {isDemo && (
-        <div className="bg-amber-400 text-amber-950 px-4 py-1 text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xs">
-          <span>⚡ Mode Demo Aktif (Backend belum aktif di localhost:8080)</span>
-        </div>
-      )}
-
       {/* Top Banner if outlet is closed */}
       {context && !context.outletIsOpen && (
         <div className="bg-red-500 text-white px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2">

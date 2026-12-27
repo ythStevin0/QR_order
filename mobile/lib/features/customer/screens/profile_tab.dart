@@ -249,13 +249,6 @@ class ProfileTab extends ConsumerWidget {
           onTap: () => authNotifier.openScanQr(),
         ),
         _ProfileMenuRow(
-          icon: Icons.qr_code_2_rounded,
-          iconBg: const Color(0xFFEA580C),
-          title: 'Daftar Kode QR Semua Meja',
-          subtitle: 'Tampilkan QR Meja 01–20 untuk dipindai lewat HP',
-          onTap: () => authNotifier.openQrTableSheet(),
-        ),
-        _ProfileMenuRow(
           icon: Icons.soup_kitchen_rounded,
           iconBg: AppTheme.primaryOrange,
           title: 'Layar Dapur / KDS (Mode Staf)',

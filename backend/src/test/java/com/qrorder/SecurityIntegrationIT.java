@@ -1,7 +1,6 @@
 package com.qrorder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.qrorder.payment.application.PaymentExpiry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -22,7 +21,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:postgresql://127.0.0.1:${QR_TEST_PG_PORT}/qr_security_test",
         "spring.datasource.username=qr_test", "spring.datasource.password=${QR_TEST_PASSWORD}",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=${QR_TEST_REDIS_PORT}",
-        "spring.data.redis.password=${QR_TEST_PASSWORD}", "app.qris.mode=LOCAL"
+        "spring.data.redis.password=${QR_TEST_PASSWORD}", "app.qris.mode=DISABLED",
+        "QR_SETUP_CASHIER1=integration-cashier-password"
 })
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
@@ -30,7 +30,6 @@ class SecurityIntegrationIT {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
-    @Autowired PaymentExpiry expiry;
 
     private final String key = UUID.randomUUID().toString();
     private final String token = "a".repeat(64);
@@ -45,13 +44,11 @@ class SecurityIntegrationIT {
         return json.readTree(body).at("/data/id").asText();
     }
 
-    private String qris(String id) throws Exception {
-        String response = mvc.perform(post("/api/v1/orders/" + id + "/payment")
-                .header("X-Order-Token", token).contentType("application/json")
-                .content("{\"provider\":\"MIDTRANS\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.simulation").value(true))
-                .andReturn().getResponse().getContentAsString();
-        return json.readTree(response).at("/data/reference").asText();
+    private String cashier() throws Exception {
+        String login = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content("{\"username\":\"cashier1\",\"password\":\"integration-cashier-password\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return "Bearer " + json.readTree(login).path("token").asText();
     }
 
     @Test
@@ -61,17 +58,16 @@ class SecurityIntegrationIT {
             var second = workers.submit(this::order);
             String id = first.get();
             assertEquals(id, second.get());
-            String ref = qris(id);
-            assertEquals(ref, qris(id));
-            Callable<Integer> simulate = () -> mvc.perform(post("/api/v1/orders/" + id + "/payment/simulate")
-                    .header("X-Order-Token", token).contentType("application/json")
-                    .content(json.writeValueAsString(java.util.Map.of("reference", ref))))
-                    .andReturn().getResponse().getStatus();
-            var a = workers.submit(simulate);
-            var b = workers.submit(simulate);
-            assertEquals(204, a.get());
-            assertEquals(204, b.get());
+            String auth = cashier();
+            Callable<Integer> pay = () -> mvc.perform(post("/api/v1/orders/" + id + "/payment/cash")
+                    .header("Authorization", auth).contentType("application/json")
+                    .content("{\"tenderedAmount\":50000}")).andReturn().getResponse().getStatus();
+            var a = workers.submit(pay);
+            var b = workers.submit(pay);
+            assertEquals(java.util.Set.of(200, 400), java.util.Set.of(a.get(), b.get()));
             assertEquals(1, db.queryForObject("select count(*) from outbox_event where aggregate_id = ?", Integer.class, id));
+            assertEquals(1, db.queryForObject("select count(*) from payment where order_id = ? and status = 'PAID'",
+                    Integer.class, UUID.fromString(id)));
             mvc.perform(get("/api/v1/orders/" + id).header("X-Order-Token", token))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("PAID"))
                     .andExpect(jsonPath("$.data.queueNumber").isNumber());
@@ -81,33 +77,26 @@ class SecurityIntegrationIT {
     }
 
     @Test
-    void demoCashPaymentSurvivesLateQrConfirmation() throws Exception {
-        String id = order();
-        String reference = qris(id);
-        String login = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
-                .content("{\"username\":\"cashier1\",\"password\":\"admin123\"}"))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        String cashier = "Bearer " + json.readTree(login).path("token").asText();
-        mvc.perform(post("/api/v1/orders/" + id + "/payment/cash").header("Authorization", cashier)
-                .contentType("application/json").content("{\"tenderedAmount\":50000}"))
-                .andExpect(status().isOk());
-        mvc.perform(post("/api/v1/orders/" + id + "/payment/simulate").header("X-Order-Token", token)
-                .contentType("application/json").content(json.writeValueAsString(java.util.Map.of("reference", reference))))
-                .andExpect(status().isNoContent());
-        assertEquals(1, db.queryForObject("select count(*) from payment where order_id = ? and status = 'PAID'",
-                Integer.class, UUID.fromString(id)));
-        assertEquals("EXPIRED", db.queryForObject("select status from payment where reference = ?", String.class, reference));
-        assertEquals(1, db.queryForObject("select count(*) from outbox_event where aggregate_id = ?", Integer.class, id));
+    void disabledQrisAndGuestRequestsCannotSettleOrders() throws Exception {
+        mvc.perform(get("/api/v1/outlets/1/tables/05")).andExpect(jsonPath("$.data.qrisEnabled").value(false));
+        String path = "/api/v1/orders/" + order();
+        mvc.perform(post(path + "/payment").header("X-Order-Token", token).contentType("application/json")
+                .content("{\"provider\":\"MIDTRANS\"}")).andExpect(status().isBadRequest());
+        for (String method : java.util.List.of("simulate", "cash", "edc")) {
+            mvc.perform(post(path + "/payment/" + method).header("X-Order-Token", token)
+                    .contentType("application/json").content("{}")).andExpect(status().isUnauthorized());
+        }
+        mvc.perform(get(path).header("X-Order-Token", token))
+                .andExpect(jsonPath("$.data.status").value("PENDING_PAYMENT"));
     }
 
     @Test
-    void expiresOnlyUnpaidOrders() throws Exception {
-        String id = order();
-        String ref = qris(id);
-        db.update("update payment set expires_at = now() - interval '1 minute' where reference = ?", ref);
-        expiry.checkOverdue();
-        mvc.perform(get("/api/v1/orders/" + id).header("X-Order-Token", token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CANCELLED"));
+    void defaultPasswordsCannotSignIn() throws Exception {
+        for (String username : java.util.List.of("admin", "kitchen1", "cashier1")) {
+            mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                    .content(json.writeValueAsString(java.util.Map.of("username", username, "password", "admin123"))))
+                    .andExpect(status().isUnauthorized());
+        }
     }
 
     @Test

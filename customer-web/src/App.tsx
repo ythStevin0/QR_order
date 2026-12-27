@@ -13,7 +13,7 @@ import type {
   OrderResponse,
   PaymentResponse,
 } from './types/api';
-import { api, isUsingMock } from './api/client';
+import { api } from './api/client';
 import { saveActiveOrder, getActiveOrder, clearActiveOrder } from './utils/format';
 import { Header } from './components/Header';
 import { CategoryNav } from './components/CategoryNav';
@@ -153,11 +153,14 @@ export function App() {
       } else {
         ctx = await api.getOutletContext(outletId);
       }
+      if (ctx.outletId !== outletId || (orderType === 'DINE_IN' && (!ctx.tableIsActive || ctx.tableNumber !== tableNumber))) {
+        throw new Error('Meja tidak aktif atau tidak sesuai. Pindai ulang QR meja.');
+      }
       setContext(ctx);
 
       // 2. Fetch active menu
       const items = await api.getActiveMenu(outletId);
-      setMenu(items);
+      setMenu(items.filter(item => item.isAvailable));
     } catch (err: any) {
       console.error('Failed to load menu/context', err);
       setError(err.message || 'Gagal memuat menu outlet');
@@ -269,8 +272,9 @@ export function App() {
     [cart]
   );
 
-  // Submit Order & Generate QRIS
-  const handleSubmitOrder = async (customerName: string, notes: string) => {
+  // Start checkout using methods enabled by the backend.
+  const handleSubmitOrder = async (customerName: string, notes: string, payWithQris: boolean) => {
+    if (!context?.outletIsOpen || isSubmitting || (payWithQris && !context.qrisEnabled)) return;
     try {
       setIsSubmitting(true);
       setSubmitError(null);
@@ -302,15 +306,17 @@ export function App() {
         createdAt: Date.now(),
       });
 
-      // 2. Request QRIS Payment
-      const paymentResponse = await api.createPayment(createdOrder.id, 'MIDTRANS');
+      const payment = payWithQris ? await api.createPayment(createdOrder.id) : null;
+      if (payWithQris && (!payment?.qrImageUrl || payment.orderId !== createdOrder.id ||
+          payment.amount !== createdOrder.total || payment.status !== 'PENDING')) {
+        throw new Error('QRIS belum dapat diverifikasi. Periksa status pesanan sebelum membayar.');
+      }
+      setActivePayment(payment);
       api.finishCheckout();
-      setActivePayment(paymentResponse);
-
-      // 3. Clear cart & transition modals
       setCart([]);
       setIsCartOpen(false);
-      setIsPaymentOpen(true);
+      if (payment) setIsPaymentOpen(true);
+      else setIsStatusOpen(true);
     } catch (err: any) {
       console.error('Order checkout failed', err);
       setSubmitError(err.message || 'Gagal membuat pesanan');
@@ -319,8 +325,9 @@ export function App() {
     }
   };
 
-  const handlePaymentSuccess = (paidOrder: OrderResponse) => {
-    setActiveOrder(paidOrder);
+  const handlePaymentUpdate = (updatedOrder: OrderResponse) => {
+    setActiveOrder(updatedOrder);
+    setActivePayment(null);
     setIsPaymentOpen(false);
     setIsStatusOpen(true);
   };
@@ -333,8 +340,7 @@ export function App() {
           context={context}
           orderType={orderType}
           activeOrderId={activeOrder?.id}
-          onViewActiveOrder={() => setIsStatusOpen(true)}
-          isDemo={isUsingMock()}
+          onViewActiveOrder={() => activePayment ? setIsPaymentOpen(true) : setIsStatusOpen(true)}
         />
 
         {/* Loading Screen */}
@@ -493,7 +499,7 @@ export function App() {
           onClose={() => setIsPaymentOpen(false)}
           order={activeOrder}
           payment={activePayment}
-          onPaymentSuccess={handlePaymentSuccess}
+          onStatusChange={handlePaymentUpdate}
         />
 
         <OrderStatusModal

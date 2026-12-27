@@ -11,7 +11,6 @@ import java.util.UUID;
 
 public interface PaymentService {
     PaymentResponse createPayment(UUID orderId, CreatePaymentRequest request);
-    void simulate(UUID orderId, String reference);
     void reconcile(String reference);
     void processWebhook(PaymentWebhookRequest webhookRequest);
     PaymentResponse payWithCash(UUID orderId, PayCashRequest request);

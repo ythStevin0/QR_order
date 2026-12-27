@@ -111,34 +111,6 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
                         height: 205,
                         borderRadius: BorderRadius.circular(22),
                       ),
-                      const SizedBox(height: 12),
-                      // 3 small thumbnail previews matching photo
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(3, (idx) {
-                          return Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: idx == 0
-                                    ? AppTheme.primaryOrange
-                                    : Colors.transparent,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: FoodImage(
-                              imageUrl: FoodVisuals.onboardingMosaicUrls[idx],
-                              name: widget.item.name,
-                              category: widget.item.category,
-                              width: 52,
-                              height: 52,
-                              borderRadius: BorderRadius.circular(11),
-                            ),
-                          );
-                        }),
-                      ),
                       const SizedBox(height: 18),
                       // Title + Quantity Stepper
                       Row(
@@ -164,38 +136,6 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      // 3 Meta Info Pills (Calories, Rating, Prep Time)
-                      Row(
-                        children: [
-                          Expanded(
-                            child: _MetaPill(
-                              icon: Icons.local_fire_department_rounded,
-                              iconColor: AppTheme.primaryOrange,
-                              text: meta.calories,
-                              fillColor: softFill,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _MetaPill(
-                              icon: Icons.star_rounded,
-                              iconColor: const Color(0xFFF59E0B),
-                              text: '${meta.rating}',
-                              fillColor: softFill,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _MetaPill(
-                              icon: Icons.schedule_rounded,
-                              iconColor: const Color(0xFF16A34A),
-                              text: meta.prepTime,
-                              fillColor: softFill,
-                            ),
-                          ),
-                        ],
-                      ),
                       const SizedBox(height: 18),
                       const Text(
                         'Deskripsi',
@@ -205,7 +145,7 @@ class _MealDetailScreenState extends ConsumerState<MealDetailScreen> {
                       Text(
                         widget.item.description.isNotEmpty
                             ? widget.item.description
-                            : 'Hidangan pilihan dimasak segar sesuai pesanan Anda.',
+                            : 'Belum ada deskripsi.',
                         style: TextStyle(
                           fontSize: 13,
                           height: 1.45,
@@ -443,49 +383,6 @@ class _StepperControl extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _MetaPill extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String text;
-  final Color fillColor;
-
-  const _MetaPill({
-    required this.icon,
-    required this.iconColor,
-    required this.text,
-    required this.fillColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      decoration: BoxDecoration(
-        color: fillColor,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, size: 15, color: iconColor),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

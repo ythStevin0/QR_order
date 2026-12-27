@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../core/constants/api_constants.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../core/utils/qr_code_matrix.dart';
 import '../../../core/utils/web_qr_scanner.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/customer_provider.dart';
@@ -78,9 +76,6 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final softFill = isDark ? AppTheme.surfaceDark : AppTheme.inputFillLight;
 
-    final tables = state.availableTables.isNotEmpty
-        ? state.availableTables
-        : List.generate(20, (i) => (i + 1).toString().padLeft(2, '0'));
     final errorBanner = _scannerMessage ?? state.contextError;
 
     return MobileViewportFrame(
@@ -120,26 +115,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                         ),
                       ),
                     ),
-                    InkWell(
-                      onTap: () => authNotifier.openQrTableSheet(),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Tooltip(
-                        message: 'Lihat Kode QR Semua Meja',
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: AppTheme.primaryOrangeLight,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(
-                            Icons.qr_code_2_rounded,
-                            size: 20,
-                            color: AppTheme.primaryOrange,
-                          ),
-                        ),
-                      ),
-                    ),
+                    const SizedBox(width: 38),
                   ],
                 ),
               ),
@@ -357,51 +333,12 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 22),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'Simulasi Scan QR Sesuai Meja',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => authNotifier.openQrTableSheet(),
-                          icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-                          label: const Text(
-                            'Tampilkan QR',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Text(
-                      'Ketuk salah satu meja aktif di bawah untuk mensimulasikan hasil scan QR meja tersebut:',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 20),
                     // Take Away QR option
                     InkWell(
                       onTap: _isProcessing
                           ? null
-                          : () => _processScannedValue(
-                                QrPayloadParser.buildQrUrl(
-                                  baseOrigin: ApiConstants.defaultWebOrigin,
-                                  outletId: state.outletId,
-                                  orderType: 'TAKE_AWAY',
-                                ),
-                              ),
+                          : () => _processScannedValue('TAKEAWAY:${state.outletId}'),
                       borderRadius: BorderRadius.circular(14),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -429,14 +366,14 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'QR Take Away (Bawa Pulang)',
+                                    'Pesan Bawa Pulang',
                                     style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                   Text(
-                                    'Scan QR Konter Kasir • Nomor antrean otomatis',
+                                    'Nomor antrean diberikan setelah pembayaran',
                                     style: TextStyle(fontSize: 11.5),
                                   ),
                                 ],
@@ -451,63 +388,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                         ),
                       ),
                     ),
-                    // Dynamic active tables grid from backend
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: tables.length,
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 4,
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                        childAspectRatio: 1.55,
-                      ),
-                      itemBuilder: (context, index) {
-                        final tableNo = tables[index];
-                        final qrUrl = QrPayloadParser.buildQrUrl(
-                          baseOrigin: ApiConstants.defaultWebOrigin,
-                          outletId: state.outletId,
-                          orderType: 'DINE_IN',
-                          tableNumber: tableNo,
-                        );
-                        return Semantics(
-                          button: true,
-                          label: 'Simulasi QR Meja $tableNo',
-                          child: InkWell(
-                            onTap: _isProcessing
-                                ? null
-                                : () => _processScannedValue(qrUrl),
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: softFill,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Colors.grey.shade300),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(
-                                    Icons.qr_code_rounded,
-                                    size: 16,
-                                    color: AppTheme.primaryOrange,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Meja $tableNo',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+
                   ],
                   ),
                 ),

@@ -17,17 +17,11 @@ class TableQrSheetScreen extends ConsumerStatefulWidget {
 
 class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
   late final TextEditingController _originController;
-  String _baseOrigin = 'http://192.168.100.193:3001';
+  String _baseOrigin = kIsWeb ? Uri.base.origin : '';
 
   @override
   void initState() {
     super.initState();
-    if (kIsWeb &&
-        Uri.base.host.isNotEmpty &&
-        Uri.base.host != 'localhost' &&
-        Uri.base.host != '127.0.0.1') {
-      _baseOrigin = Uri.base.origin;
-    }
     _originController = TextEditingController(text: _baseOrigin);
     _detectLanOrigin();
   }
@@ -49,7 +43,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
           }
         }
       } catch (_) {
-        // Keep prefilled LAN IP if helper endpoint is not present
+        // Keep the current origin if LAN discovery is unavailable.
       }
     }
   }
@@ -60,11 +54,21 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
     super.dispose();
   }
 
+  Future<void> _copyLink(String url, String title) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Link $title disalin')));
+    } on PlatformException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Gagal menyalin. Pilih alamat di bawah QR.')));
+    }
+  }
+
   void _showLargeQrModal({
     required String title,
     required String subtitle,
     required String url,
-    required Future<void> Function() onOpenHere,
   }) {
     showDialog(
       context: context,
@@ -130,10 +134,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          await onOpenHere();
-                        },
+                        onPressed: () => _copyLink(url, title),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.primaryOrange,
                           foregroundColor: Colors.white,
@@ -143,9 +144,9 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                        icon: const Icon(Icons.copy_rounded, size: 17),
                         label: const Text(
-                          'Tes Buka',
+                          'Salin Link',
                           style: TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -166,9 +167,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
     final customerNotifier = ref.read(customerProvider.notifier);
     final authNotifier = ref.read(authProvider.notifier);
 
-    final tables = state.availableTables.isNotEmpty
-        ? state.availableTables
-        : List.generate(20, (i) => (i + 1).toString().padLeft(2, '0'));
+    final tables = state.availableTables;
 
     final takeawayUrl = QrPayloadParser.buildQrUrl(
       baseOrigin: _baseOrigin,
@@ -264,7 +263,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                         },
                         decoration: InputDecoration(
                           labelText: 'URL Aplikasi untuk Isi QR',
-                          hintText: 'http://192.168.100.193:3001',
+                          hintText: 'https://pesan.example.com',
                           isDense: true,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -302,6 +301,16 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          if (state.isLoadingMenu)
+            const Center(child: CircularProgressIndicator())
+          else if (state.outletContext == null || state.contextError != null)
+            Column(children: [
+              Text(state.contextError ?? 'Data outlet belum tersedia.'),
+              TextButton(onPressed: customerNotifier.loadCatalog, child: const Text('Coba lagi')),
+            ])
+          else if (_baseOrigin.isEmpty)
+            const Text('Masukkan alamat aplikasi sebelum membuat QR.')
+          else
           LayoutBuilder(
             builder: (context, constraints) {
               final cols = constraints.maxWidth > 1050
@@ -322,7 +331,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                 ...tables.map(
                   (t) => (
                     'Meja $t',
-                    'Outlet Utama • Dine-In',
+                    '${state.outletContext!.outletName} • Dine-In',
                     QrPayloadParser.buildQrUrl(
                       baseOrigin: _baseOrigin,
                       outletId: state.outletId,
@@ -351,12 +360,6 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                       title: title,
                       subtitle: subtitle,
                       url: url,
-                      onOpenHere: () async {
-                        final ok = await customerNotifier.applyScannedQr(url);
-                        if (ok) {
-                          authNotifier.enterCustomerHomeAfterScan();
-                        }
-                      },
                     ),
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
@@ -417,38 +420,11 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               TextButton.icon(
-                                onPressed: () {
-                                  Clipboard.setData(ClipboardData(text: url));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('URL $title disalin'),
-                                    ),
-                                  );
-                                },
+                                onPressed: () => _copyLink(url, title),
                                 icon: const Icon(Icons.copy_rounded, size: 14),
                                 label: const Text(
                                   'Salin Link',
                                   style: TextStyle(fontSize: 11.5),
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: () async {
-                                  final ok = await customerNotifier
-                                      .applyScannedQr(url);
-                                  if (ok) {
-                                    authNotifier.enterCustomerHomeAfterScan();
-                                  }
-                                },
-                                icon: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 16,
-                                ),
-                                label: const Text(
-                                  'Buka',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                  ),
                                 ),
                               ),
                             ],

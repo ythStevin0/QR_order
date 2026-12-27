@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, '../mobile/build/web');
+const phoneLan = process.env.QR_PHONE_LAN === '1';
+const rootDir = path.resolve(__dirname, phoneLan ? '../mobile/build/web-lan' : '../mobile/build/web');
 const port = Number(process.env.PORT || 3001);
 const backendHost = process.env.BACKEND_HOST || '127.0.0.1';
 const backendPort = Number(process.env.BACKEND_PORT || 8080);
@@ -58,12 +59,25 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
-const server = http.createServer((req, res) => {
+const lanIp = phoneLan ? detectLanIp() : '127.0.0.1';
+function handleRequest(req, res) {
   const rawUrl = req.url || '/';
+  // Only the laptop needs the staff API and QR image decoder over the local network.
+  if (phoneLan && req.socket.localAddress !== '127.0.0.1') {
+    const route = rawUrl.split('?')[0];
+    const guestRead = req.method === 'GET' &&
+      /^\/api\/v1\/(outlets\/\d+(\/(menu|tables(\/\d+)?))?|orders\/[a-f0-9-]+(\/stream)?)$/.test(route);
+    const guestWrite = req.method === 'POST' &&
+      /^\/api\/v1\/orders(\/[a-f0-9-]+\/payment)?$/.test(route);
+    if (route.startsWith('/__') || (route.startsWith('/api/') && !guestRead && !guestWrite)) {
+      res.writeHead(403);
+      res.end('Use the laptop for staff access.');
+      return;
+    }
+  }
 
   // 1. Helper endpoint so the PC QR panel auto-fills the real Wi-Fi LAN IP
   if (rawUrl.startsWith('/__lan_info')) {
-    const lanIp = detectLanIp();
     const body = JSON.stringify({
       lanIp,
       port,
@@ -166,7 +180,7 @@ const server = http.createServer((req, res) => {
   const urlPath = rawUrl.split('?')[0];
   let filePath = path.join(rootDir, urlPath === '/' ? 'index.html' : urlPath);
 
-  if (!filePath.startsWith(rootDir)) {
+  if (filePath !== rootDir && !filePath.startsWith(rootDir + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -182,13 +196,18 @@ const server = http.createServer((req, res) => {
     'Cache-Control': 'no-cache',
   });
   fs.createReadStream(filePath).pipe(res);
-});
+}
 
-server.listen(port, process.env.QR_DEMO_LAN === '1' ? '0.0.0.0' : '127.0.0.1', () => {
-  const lanIp = detectLanIp();
+if (phoneLan && lanIp !== '127.0.0.1') {
+  http.createServer(handleRequest).listen(port, lanIp);
+}
+http.createServer(handleRequest).listen(port, '127.0.0.1', () => {
   console.log(`Flutter Web + API Proxy listening on:`);
   console.log(`  - Local PC        : http://127.0.0.1:${port}`);
   console.log(`  - Panel QR Meja   : http://127.0.0.1:${port}/?screen=qr`);
   console.log(`  - Layar Dapur KDS : http://127.0.0.1:${port}/?screen=kds`);
-  if (process.env.QR_DEMO_LAN === '1') console.log(`  - Akses dari HP   : http://${lanIp}:${port}`);
+  if (phoneLan && lanIp !== '127.0.0.1') {
+    console.log(`  - HP Meja 05      : http://${lanIp}:${port}/?outlet=1&table=05`);
+    console.log(`  - HP Take Away    : http://${lanIp}:${port}/?outlet=1&type=takeaway`);
+  }
 });

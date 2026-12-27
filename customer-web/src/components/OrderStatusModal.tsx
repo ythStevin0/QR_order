@@ -90,6 +90,7 @@ export const OrderStatusModal: React.FC<OrderStatusModalProps> = ({
       <div className="w-full max-w-md bg-white rounded-3xl p-5 shadow-2xl relative max-h-[92vh] overflow-y-auto">
         {/* Close Button */}
         <button
+          aria-label="Tutup status pesanan"
           onClick={onClose}
           className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer transition z-10"
         >
@@ -103,7 +104,16 @@ export const OrderStatusModal: React.FC<OrderStatusModalProps> = ({
         </div>
 
         {/* Takeaway: Queue Number Hero Card */}
-        {isTakeaway ? (
+        {currentOrder.status === 'PENDING_PAYMENT' ? (
+          <div role="status" className="rounded-2xl bg-orange-50 p-4 mb-4 text-stone-900">
+            <h3 className="font-bold">Menunggu pembayaran</h3>
+            <p className="text-sm mt-1">Tunjukkan kode pesanan ini kepada kasir.</p>
+            <strong className="block text-2xl font-mono mt-1">{currentOrder.id.slice(0, 8).toUpperCase()}</strong>
+            <p className="text-sm">Dapur menerima pesanan setelah pembayaran dikonfirmasi.</p>
+          </div>
+        ) : currentOrder.status === 'CANCELLED' ? (
+          <p role="status" className="mb-4 font-semibold">Pesanan dibatalkan.</p>
+        ) : isTakeaway ? (
           <div className="bg-linear-to-br from-orange-500 to-amber-500 text-white rounded-2xl p-4 text-center shadow-lg shadow-orange-500/20 mb-4 relative overflow-hidden">
             <Sparkles className="w-4 h-4 text-amber-200 absolute top-2 right-2 opacity-60" />
             <span className="text-xs font-bold uppercase tracking-wider text-orange-100">
@@ -135,7 +145,7 @@ export const OrderStatusModal: React.FC<OrderStatusModalProps> = ({
         {/* Status Tracker Stepper */}
         <div className="bg-stone-50 rounded-2xl p-4 border border-stone-200/80 mb-4">
           <div className="space-y-4">
-            {steps.map((step, idx) => {
+            {currentOrder.status !== 'CANCELLED' && steps.map((step, idx) => {
               const isPassed = currentStepIdx >= idx;
               const isCurrent = currentStepIdx === idx;
 

@@ -43,18 +43,6 @@ public class PaymentController {
         return ResponseEntity.ok(WebResponse.success(response, "Payment QRIS generated successfully"));
     }
 
-    @PostMapping("/orders/{orderId}/payment/simulate")
-    public ResponseEntity<Void> simulate(@PathVariable UUID orderId,
-            @RequestHeader(value = GuestAccess.HEADER, required = false) String token,
-            @RequestBody @Valid Simulation request) {
-        guest.require(orderId, token);
-        paymentService.simulate(orderId, request.reference());
-        return ResponseEntity.noContent().build();
-    }
-
-    public record Simulation(@jakarta.validation.constraints.NotBlank
-            @jakarta.validation.constraints.Pattern(regexp = "DEMO-[0-9a-f]{32}") String reference) {}
-
     @PostMapping("/payments/webhook")
     public ResponseEntity<WebResponse<String>> handleWebhook(
             @RequestBody @Valid PaymentWebhookRequest request

@@ -1,6 +1,6 @@
-# Run from a dedicated PowerShell process. The local profile uses simulated payments.
+# Run from a dedicated PowerShell process. Local checkout uses authenticated cashiers.
 [CmdletBinding()]
-param([switch]$ServicesOnly)
+param([switch]$ServicesOnly, [switch]$SetupStaff)
 $ErrorActionPreference = 'Stop'
 
 function Start-QrService([string]$Name) {
@@ -60,6 +60,18 @@ if ($ServicesOnly) { return }
 if ($env:SPRING_DATASOURCE_URL -or $env:SPRING_APPLICATION_JSON -or $env:SPRING_DATA_REDIS_URL) {
     throw 'Gunakan terminal lokal tanpa override URL database, Redis atau SPRING_APPLICATION_JSON.'
 }
+if ($SetupStaff) {
+    $used = @()
+    foreach ($user in 'admin','kitchen1','cashier1') {
+        do {
+            $secure = Read-Host "Kata sandi baru $user (unik, minimal 12 karakter, maksimal 72 byte)" -AsSecureString
+            $plain = [System.Net.NetworkCredential]::new('', $secure).Password
+        } while ($plain.Trim().Length -lt 12 -or [Text.Encoding]::UTF8.GetByteCount($plain) -gt 72 -or $used -ccontains $plain)
+        $used += $plain
+        [Environment]::SetEnvironmentVariable("QR_SETUP_$($user.ToUpperInvariant())", $plain, 'Process')
+    }
+    $used = $plain = $secure = $null
+}
 $env:SPRING_PROFILES_ACTIVE = 'local'
 $env:DB_PORT = '5433'
 $env:DB_HOST = '127.0.0.1'
@@ -71,5 +83,10 @@ try {
     mvn.cmd spring-boot:run '-Dspring-boot.run.profiles=local'
     if ($LASTEXITCODE -ne 0) { throw 'Backend lokal gagal dijalankan.' }
 } finally {
+    if ($SetupStaff) {
+        foreach ($key in 'QR_SETUP_ADMIN','QR_SETUP_KITCHEN1','QR_SETUP_CASHIER1') {
+            [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+        }
+    }
     Pop-Location
 }

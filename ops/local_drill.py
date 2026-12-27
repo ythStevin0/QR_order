@@ -36,7 +36,7 @@ def run_https(directory):
     pg = int(env["QR_TEST_PG_PORT"])
     redis = int(env["QR_TEST_REDIS_PORT"])
     server = subprocess.Popen([tools / "java.exe", "-jar", jar, "--spring.profiles.active=local",
-        "--app.qris.mode=LOCAL", "--server.address=127.0.0.1", "--server.port=18089",
+        "--app.qris.mode=DISABLED", "--server.address=127.0.0.1", "--server.port=18089",
         "--server.ssl.enabled=true", f"--server.ssl.key-store={store.as_uri()}",
         f"--spring.datasource.url=jdbc:postgresql://127.0.0.1:{pg}/qr_security_test",
         "--spring.datasource.username=qr_test", "--spring.data.redis.host=127.0.0.1",

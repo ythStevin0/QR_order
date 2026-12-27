@@ -10,8 +10,14 @@ public record TableContextResponse(
         int taxRate,
         int serviceChargeRate,
         String tableNumber,
-        boolean tableIsActive
+        boolean tableIsActive,
+        boolean qrisEnabled
 ) {
+    public TableContextResponse withQris(boolean enabled) {
+        return new TableContextResponse(outletId, outletName, outletIsOpen, taxRate, serviceChargeRate,
+                tableNumber, tableIsActive, enabled);
+    }
+
     public static TableContextResponse from(Outlet outlet, DiningTable table) {
         return new TableContextResponse(
                 outlet.getId(),
@@ -20,7 +26,7 @@ public record TableContextResponse(
                 outlet.getTaxRate(),
                 outlet.getServiceChargeRate(),
                 table != null ? table.getTableNumber() : null,
-                table != null && table.isActive()
+                table != null && table.isActive(), false
         );
     }
 }

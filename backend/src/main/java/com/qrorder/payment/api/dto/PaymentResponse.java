@@ -14,13 +14,11 @@ public record PaymentResponse(
         String reference,
         PaymentStatus status,
         long amount,
-        String qrString,
         Instant expiresAt,
         Instant paidAt,
-        String qrImageUrl,
-        boolean simulation
+        String qrImageUrl
 ) {
-    public static PaymentResponse from(Payment payment, String qrString) {
+    public static PaymentResponse from(Payment payment) {
         return new PaymentResponse(
                 payment.getId(),
                 payment.getOrder().getId(),
@@ -28,15 +26,9 @@ public record PaymentResponse(
                 payment.getReference(),
                 payment.getStatus(),
                 payment.getAmount(),
-                qrString,
                 payment.getExpiresAt(),
                 payment.getPaidAt(),
-                payment instanceof com.qrorder.payment.domain.QrisPayment qr ? qr.getInvoiceUrl() : null,
-                payment.getReference().startsWith("DEMO-")
+                payment instanceof com.qrorder.payment.domain.QrisPayment qr ? qr.getInvoiceUrl() : null
         );
-    }
-
-    public static PaymentResponse from(Payment payment) {
-        return from(payment, null);
     }
 }
