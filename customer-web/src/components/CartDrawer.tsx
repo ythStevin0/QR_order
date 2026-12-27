@@ -11,7 +11,7 @@ interface CartDrawerProps {
   orderType: OrderType;
   onUpdateQuantity: (menuItemId: number, delta: number, notes?: string) => void;
   onRemoveItem: (menuItemId: number, notes?: string) => void;
-  onSubmitOrder: (customerName: string, notes: string) => Promise<void>;
+  onSubmitOrder: (customerName: string, notes: string, payWithQris: boolean) => Promise<void>;
   isSubmitting: boolean;
   submitError?: string | null;
 }
@@ -30,6 +30,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 }) => {
   const [customerName, setCustomerName] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  const [preferQris, setPreferQris] = useState(true);
+  const payWithQris = preferQris && context?.qrisEnabled === true;
   const [nameError, setNameError] = useState(false);
 
   if (!isOpen) return null;
@@ -38,8 +40,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const taxRate = context?.taxRate || 0; // basis points e.g. 1000 = 10%
   const serviceRate = context?.serviceChargeRate || 0; // e.g. 500 = 5%
 
-  const taxAmount = Math.round((subtotal * taxRate) / 10000);
-  const serviceAmount = Math.round((subtotal * serviceRate) / 10000);
+  const taxAmount = Math.floor((subtotal * taxRate) / 10000);
+  const serviceAmount = Math.floor((subtotal * serviceRate) / 10000);
   const grandTotal = subtotal + taxAmount + serviceAmount;
 
   const handleCheckout = () => {
@@ -48,7 +50,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
     setNameError(false);
-    onSubmitOrder(customerName.trim(), orderNotes.trim());
+    onSubmitOrder(customerName.trim(), orderNotes.trim(), payWithQris);
   };
 
   return (
@@ -206,6 +208,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </>
           )}
 
+          {context?.qrisEnabled && (
+            <fieldset className="text-sm">
+              <legend className="font-semibold">Metode pembayaran</legend>
+              <label className="flex items-center min-h-11 gap-2">
+                <input type="radio" name="payment" checked={payWithQris} onChange={() => setPreferQris(true)} />
+                QRIS
+              </label>
+              <label className="flex items-center min-h-11 gap-2">
+                <input type="radio" name="payment" checked={!payWithQris} onChange={() => setPreferQris(false)} />
+                Tunai atau kartu di kasir
+              </label>
+            </fieldset>
+          )}
           {submitError && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -219,7 +234,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="p-4 border-t border-stone-100 bg-white">
             <button
               onClick={handleCheckout}
-              disabled={isSubmitting || (context && !context.outletIsOpen)}
+              disabled={isSubmitting || !context?.outletIsOpen}
               className="w-full py-3.5 bg-linear-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 disabled:opacity-50 active:scale-98 text-white font-extrabold text-sm rounded-2xl shadow-lg shadow-orange-600/30 flex items-center justify-center gap-2 cursor-pointer transition"
             >
               {isSubmitting ? (
@@ -229,7 +244,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </>
               ) : (
                 <>
-                  <span>Lanjut Bayar QRIS</span>
+                  <span>{payWithQris ? 'Lanjut Bayar QRIS' : 'Pesan dan Bayar di Kasir'}</span>
                   <span>•</span>
                   <span>{formatRupiah(grandTotal)}</span>
                 </>

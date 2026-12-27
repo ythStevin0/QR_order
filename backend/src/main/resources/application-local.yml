@@ -7,6 +7,6 @@ server:
     enabled: false
 app:
   qris:
-    mode: LOCAL
+    mode: DISABLED
   cors:
     origins: ${APP_CORS_ORIGINS:http://localhost:[*],http://127.0.0.1:[*]}

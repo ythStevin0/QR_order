@@ -31,13 +31,5 @@ class ApiConstants {
     return 'http://localhost:8080/api/v1';
   }
 
-  /// Base origin used when generating scannable table QR URLs.
-  static String get defaultWebOrigin {
-    if (kIsWeb && Uri.base.host.isNotEmpty) {
-      return Uri.base.origin;
-    }
-    return 'http://192.168.100.193:3001';
-  }
-
   static const int defaultOutletId = 1;
 }

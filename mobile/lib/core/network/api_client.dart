@@ -64,11 +64,11 @@ class ApiClient {
   }
 
   bool _allowsTransport(Uri uri) {
-    const localDemo = bool.fromEnvironment('LOCAL_DEMO');
+    const allowLan = bool.fromEnvironment('ALLOW_LAN_HTTP');
     return uri.scheme == 'https' ||
         (uri.scheme == 'http' &&
             (kDebugMode ||
-                localDemo ||
+                (allowLan && kIsWeb && uri.origin == Uri.base.origin) ||
                 uri.host == 'localhost' ||
                 uri.host == '127.0.0.1'));
   }

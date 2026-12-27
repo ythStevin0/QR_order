@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 
 const ARTIFACT_SCREENSHOT_DIR = path.resolve('test-results/screenshots');
@@ -66,8 +65,40 @@ async function scrollFlutterIntoViewport(page: Page, locator: ReturnType<Page['l
   }
 }
 
+async function openTableCheckout(page: Page, table: string, route = `/?outlet=1&table=${table}`) {
+  // The QR may advertise the LAN host. Keep the browser on the isolated test server.
+  await page.goto(`http://127.0.0.1:3001${route}`);
+  await ensureFlutterSemantics(page, 'Mau Makan Apa Hari Ini?');
+  await expect(flutterByLabelOrText(page, `Outlet Utama • Meja ${table}`)).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(flutterByLabelOrText(page, 'Mie Hompimpa (Pedas Gurih)')).toBeVisible({
+    timeout: 15_000,
+  });
+  if (table === '05') {
+    await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-03-home-meja05.png') });
+  }
+
+  await page.getByRole('button', { name: /Kategori/i }).last().click();
+  await expect(flutterByLabelOrText(page, 'Kategori Menu')).toBeVisible({ timeout: 10_000 });
+  await flutterByLabelOrText(page, 'Mie Gacoan (Pedas Manis)').click();
+  await expect(flutterByLabelOrText(page, 'Detail Menu')).toBeVisible({ timeout: 10_000 });
+  await flutterByLabelOrText(page, 'Level 2 (Pedas Sedang)').click();
+  await flutterByLabelOrText(page, 'Tambah ke Keranjang').click();
+
+  await page.getByRole('button', { name: /Keranjang/i }).last().click();
+  await expect(flutterByLabelOrText(page, 'Keranjang Saya')).toBeVisible({ timeout: 10_000 });
+  await flutterByLabelOrText(page, 'Lanjut ke Checkout').click();
+
+  await expect(flutterByLabelOrText(page, 'Checkout')).toBeVisible({ timeout: 10_000 });
+  await expect(flutterByLabelOrText(page, `Meja ${table} • Outlet Utama`)).toBeVisible();
+}
+
 test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutter KDS)', () => {
   test.beforeAll(async ({ request }) => {
+    for (const key of ['ADMIN_PASSWORD', 'KITCHEN_PASSWORD', 'CASHIER_PASSWORD']) {
+      if (!process.env[key]) throw new Error('Run backend/test-security.ps1 -Browser with isolated accounts.');
+    }
     fs.mkdirSync(ARTIFACT_SCREENSHOT_DIR, { recursive: true });
     // Avoid running the checkout against the offline catalog during backend startup.
     await expect.poll(async () => {
@@ -76,7 +107,7 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     }, { timeout: 45_000, message: 'Backend outlet 1 belum siap' }).toBe(200);
   });
 
-  test('Dynamic QR Scan Flow: Real ISO QR Decode -> Direct Table Routing (Meja 05) + Invalid QR Rejection + Dine-In Order -> KDS', async ({
+  test('Meja 05 QR opens the real catalog, rejects unknown tables and offers counter payment', async ({
     context,
   }) => {
     const page = await context.newPage();
@@ -106,8 +137,9 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     }, modalBase64);
 
     // Prove the rendered Flutter QR code for Meja 05 optically decodes to table=05!
-    expect(decodedQrUrl).toContain('outlet=1');
-    expect(decodedQrUrl).toContain('table=05');
+    const scanned = new URL(decodedQrUrl);
+    expect(scanned.searchParams.get('outlet')).toBe('1');
+    expect(scanned.searchParams.get('table')).toBe('05');
 
     // 2. Verify invalid table QR URL (?outlet=1&table=99) is cleanly rejected (FR-C2)
     await page.goto('http://127.0.0.1:3001/?outlet=1&table=99');
@@ -125,52 +157,30 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     });
     await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-02-scan-qr.png') });
 
-    // 4. Simulate smartphone scanning QR for Meja 05 directly via URL (skips onboarding, binds to Meja 05)
-    await page.goto('http://127.0.0.1:3001/?outlet=1&table=05');
-    await ensureFlutterSemantics(page, 'Mau Makan Apa Hari Ini?');
-    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 05')).toBeVisible({
-      timeout: 15_000,
-    });
-    await expect(flutterByLabelOrText(page, 'Mie Hompimpa (Pedas Gurih)')).toBeVisible({
-      timeout: 15_000,
-    });
-    await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-03-home-meja05.png') });
-
-    // 5. Order Mie Gacoan from Meja 05 -> Cart -> Checkout -> QRIS -> Order Done
-    await page.getByRole('button', { name: /Kategori/i }).last().click();
-    await expect(flutterByLabelOrText(page, 'Kategori Menu')).toBeVisible({ timeout: 10_000 });
-    await flutterByLabelOrText(page, 'Mie Gacoan (Pedas Manis)').click();
-    await expect(flutterByLabelOrText(page, 'Detail Menu')).toBeVisible({ timeout: 10_000 });
-    await flutterByLabelOrText(page, 'Level 2 (Pedas Sedang)').click();
-    await flutterByLabelOrText(page, 'Tambah ke Keranjang').click();
-
-    await page.getByRole('button', { name: /Keranjang/i }).last().click();
-    await expect(flutterByLabelOrText(page, 'Keranjang Saya')).toBeVisible({ timeout: 10_000 });
-    await flutterByLabelOrText(page, 'Lanjut ke Checkout').click();
-
-    await expect(flutterByLabelOrText(page, 'Checkout')).toBeVisible({ timeout: 10_000 });
-    await expect(flutterByLabelOrText(page, 'Meja 05 • Outlet Utama')).toBeVisible();
+    // 4. Follow the QR for Meja 05 directly via URL (skips onboarding, binds to Meja 05)
+    await openTableCheckout(page, '05', scanned.pathname + scanned.search);
     await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-07-checkout-meja05.png') });
 
-    await flutterByLabelOrText(page, 'Konfirmasi Pembayaran').click();
-    await expect(flutterByLabelOrText(page, 'QRIS Pembayaran Instan')).toBeVisible({
-      timeout: 15_000,
-    });
-    await flutterByLabelOrText(page, 'Simulasi Bayar Berhasil (Mode Demo)').click();
-
-    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole('button', { name: 'OK' })).toBeVisible();
-    await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-08-order-done-meja05.png') });
-    await page.getByRole('button', { name: 'OK' }).click();
-
-    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 05')).toBeVisible({
-      timeout: 10_000,
-    });
+    await expect(flutterByLabelOrText(page, 'Pesan dan Bayar di Kasir')).toBeVisible();
+    await expect(flutterByLabelOrText(page, 'QRIS (e-Wallet')).toHaveCount(0);
+    await expect(flutterByLabelOrText(page, 'Simulasi')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('Full order lifecycle: Customer Web Takeaway -> QRIS -> Flutter KDS -> SSE real-time updates -> Completed', async ({
-    context,
+  test('Phone shows a retry instead of example items during a catalog outage', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('**/api/v1/outlets/1/menu', route => route.fulfill({status: 503, body: '{}'}));
+    await page.goto('http://127.0.0.1:3001/?outlet=1&table=05');
+    await ensureFlutterSemantics(page, 'Menu belum tersedia');
+    await expect(flutterByLabelOrText(page, 'Mie Hompimpa')).toHaveCount(0);
+    await page.unroute('**/api/v1/outlets/1/menu');
+    await page.getByRole('button', { name: 'Coba lagi', exact: true }).click({ timeout: 8000 });
+    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 05')).toBeVisible();
+    await expect(flutterByLabelOrText(page, 'Mie Hompimpa')).toBeVisible();
+  });
+
+  test('Takeaway waits for cashier confirmation before KDS and queue number', async ({
+    context, request,
   }) => {
     const customerName = `PW_${Date.now().toString().slice(-5)}`;
     const customerPage = await context.newPage();
@@ -209,12 +219,27 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
       .getByPlaceholder(/Contoh: Jangan terlalu asin/i)
       .fill('Sumpit ekstra 2 pasang');
 
-    await customerPage.getByRole('button', { name: /Lanjut Bayar QRIS/i }).click();
+    await expect(customerPage.getByText(/Lanjut Bayar QRIS|Simulasi Bayar/i)).toHaveCount(0);
+    const pending = customerPage.waitForResponse(r =>
+      r.url().endsWith('/api/v1/orders') && r.request().method() === 'POST');
+    await customerPage.getByRole('button', { name: /Pesan dan Bayar di Kasir/i }).click();
+    const {data: order} = await (await pending).json();
+    expect(order.status).toBe('PENDING_PAYMENT');
+    await expect(customerPage.getByText('Menunggu pembayaran')).toBeVisible();
+    await expect(customerPage.getByText(order.id.slice(0, 8).toUpperCase())).toBeVisible();
+    await expect(customerPage.getByText('Nomor Antrean Anda')).toHaveCount(0);
 
-    // 3. Payment Modal -> Simulate QRIS Webhook
-    await expect(customerPage.getByText('QRIS Standar Pembayaran Nasional')).toBeVisible();
-    await customerPage.getByRole('button', { name: /Simulasi Bayar Berhasil/i }).click();
-
+    const base = 'http://127.0.0.1:3001/api/v1';
+    const signIn = await request.post(base + '/auth/login', { data: {
+      username: process.env.CASHIER_USERNAME ?? 'cashier1', password: process.env.CASHIER_PASSWORD,
+    }});
+    expect(signIn.ok()).toBeTruthy();
+    const token = (await signIn.json()).token;
+    const receipt = await request.post(base + '/orders/' + order.id + '/payment/cash', {
+      headers: {Authorization: 'Bearer ' + token}, data: {tenderedAmount: order.total},
+    });
+    expect(receipt.status()).toBe(200);
+    expect((await receipt.json()).data.status).toBe('PAID');
     await expect(customerPage.getByText('Nomor Antrean Anda')).toBeVisible();
     await expect(customerPage.getByText(customerName)).toBeVisible();
     await expect(customerPage.getByText('Terhubung Real-Time (SSE)')).toBeVisible();
@@ -222,7 +247,7 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
 
     // 4. The KDS link must require staff authentication.
     await loginStaff(kdsPage, 'kds', process.env.KITCHEN_USERNAME ?? 'kitchen1',
-      process.env.KITCHEN_PASSWORD ?? 'admin123');
+      process.env.KITCHEN_PASSWORD!);
     await expect(flutterByLabelOrText(kdsPage, 'Layar Dapur (KDS)')).toBeVisible();
 
     await expect(
@@ -268,37 +293,96 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     expect(kdsErrors).toEqual([]);
   });
 
-  test('Cashier confirms a guest order, restores the session and signs out', async ({page, request}) => {
-    const response = await request.post('http://127.0.0.1:3001/api/v1/orders', {
-      headers: { 'X-Order-Token': randomBytes(32).toString('hex'), 'Idempotency-Key': randomBytes(32).toString('hex') },
-      data: {outletId: 1, orderType: 'TAKE_AWAY', customerName: 'PW_Cashier',
-        items: [{menuItemId: 3, quantity: 1}]},
+  for (const [method, table] of [['cash', '06'], ['edc', '07']] as const) {
+    test(`Dine-in ${method}: guest checkout, live cashier and kitchen, session restore`, async ({ page, browser }) => {
+      test.setTimeout(120_000);
+      // Separate profiles keep staff sessions independent from the guest and each other.
+      const cashier = await browser.newPage();
+      const kitchen = await browser.newPage();
+      try {
+        await Promise.all([
+          openTableCheckout(page, table),
+          loginStaff(cashier, 'cashier', process.env.CASHIER_USERNAME ?? 'cashier1',
+            process.env.CASHIER_PASSWORD!),
+          loginStaff(kitchen, 'kds', process.env.KITCHEN_USERNAME ?? 'kitchen1',
+            process.env.KITCHEN_PASSWORD!),
+        ]);
+        await expect(flutterByLabelOrText(cashier, 'Dashboard Kasir')).toBeVisible();
+        await flutterByLabelOrText(kitchen, 'Menunggu Masak').click();
+        const card = flutterByLabelOrText(kitchen, `Pesanan Meja ${table}`);
+        const choice = flutterByLabelOrText(page,
+          method === 'cash' ? 'Tunai di Kasir (Cash)' : 'Kartu Debit / Kredit (EDC)');
+        await scrollFlutterIntoViewport(page, choice);
+        await choice.click();
+        const created = page.waitForResponse(r =>
+          r.url().endsWith('/api/v1/orders') && r.request().method() === 'POST');
+        await flutterByLabelOrText(page, 'Pesan dan Bayar di Kasir').click();
+        const response = await created;
+        expect(response.status()).toBe(201);
+        const { data: order } = await response.json();
+        expect(order.status).toBe('PENDING_PAYMENT');
+        const code = order.id.slice(0, 8).toUpperCase();
+        await expect(flutterByLabelOrText(page, `Tunjukkan kode ${code}`)).toBeVisible();
+        await page.getByRole('button', { name: 'OK' }).click();
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (PENDING_PAYMENT)')).toBeVisible();
+        await expect(flutterByLabelOrText(cashier, code)).toBeVisible();
+        await expect(card).toHaveCount(0);
+        await cashier.getByRole('button', { name: 'Terima pembayaran' }).click();
+        const enter = async (name: string, value: string) => {
+          const field = cashier.getByRole('textbox', { name });
+          await field.click();
+          await field.pressSequentially(value, { delay: 40 });
+        };
+        if (method === 'cash') {
+          await enter('Uang diterima (Rp)', String(order.total));
+          await expect(flutterByLabelOrText(cashier, 'Kembalian Rp 0')).toBeVisible();
+        } else {
+          await flutterByLabelOrText(cashier, 'EDC').click();
+          await enter('Bank', 'Bank Uji');
+          await enter('Kode persetujuan EDC', 'TEST-' + code);
+          await enter('4 digit terakhir kartu', '1234');
+        }
+        const paid = cashier.waitForResponse(r =>
+          r.url().endsWith(`/orders/${order.id}/payment/${method}`) && r.request().method() === 'POST');
+        await cashier.getByRole('button', { name: 'Konfirmasi lunas' }).click();
+        const receipt = await paid;
+        expect(receipt.status()).toBe(200);
+        expect((await receipt.json()).data).toMatchObject({
+          orderId: order.id, status: 'PAID', amount: order.total,
+        });
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (PAID)')).toBeVisible();
+        await expect(card).toBeVisible();
+        await card.getByRole('button', { name: 'Mulai Masak' }).click();
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (PREPARING)')).toBeVisible();
+        await expect(flutterByLabelOrText(cashier, 'Sedang Dimasak')).toBeVisible();
+        await cashier.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, `cashier-${method}.png`) });
+        await flutterByLabelOrText(kitchen, 'Sedang Dimasak').click();
+        await card.getByRole('button', { name: 'Tandai Siap Saji' }).click();
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (READY)')).toBeVisible();
+        await expect(flutterByLabelOrText(cashier, 'Siap Diantar ke Meja')).toBeVisible();
+        await flutterByLabelOrText(kitchen, 'Siap Saji').click();
+        const completed = page.waitForResponse(async r =>
+          r.url().endsWith('/orders/' + order.id) && r.ok() && (await r.json()).data.status === 'COMPLETED');
+        await card.getByRole('button', { name: 'Selesai Diantar' }).click();
+        await completed;
+        await expect(card).toHaveCount(0);
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (')).toHaveCount(0);
+        await expect(flutterByLabelOrText(cashier, 'Siap Diantar ke Meja')).toHaveCount(0);
+        await cashier.reload();
+        await ensureFlutterSemantics(cashier, 'Dashboard Kasir');
+        await cashier.getByRole('button', { name: 'Keluar' }).click();
+        await expect(flutterByLabelOrText(cashier, 'Masuk Akun')).toBeVisible();
+        await cashier.reload();
+        await ensureFlutterSemantics(cashier, 'Masuk Akun');
+      } finally {
+        await Promise.all([cashier.close(), kitchen.close()]);
+      }
     });
-    expect(response.status()).toBe(201);
-    const {data: order} = await response.json();
-    await loginStaff(page, 'cashier', process.env.CASHIER_USERNAME ?? 'cashier1',
-      process.env.CASHIER_PASSWORD ?? 'admin123');
-    await expect(flutterByLabelOrText(page, 'Dashboard Kasir')).toBeVisible();
-    await expect(flutterByLabelOrText(page, order.id.substring(0, 8).toUpperCase())).toBeVisible();
-    await page.getByRole('button', {name: 'Terima pembayaran'}).first().click();
-    const tender = page.getByRole('textbox', {name: 'Uang diterima (Rp)'});
-    await tender.click();
-    await tender.pressSequentially(String(order.total), {delay: 40});
-    await expect(flutterByLabelOrText(page, 'Kembalian Rp 0')).toBeVisible();
-    const paid = page.waitForResponse(r => r.url().endsWith('/orders/' + order.id + '/payment/cash'));
-    await page.getByRole('button', {name: 'Konfirmasi lunas'}).click();
-    expect((await paid).status()).toBe(200);
-    await page.reload();
-    await ensureFlutterSemantics(page, 'Dashboard Kasir');
-    await page.getByRole('button', {name: 'Keluar'}).click();
-    await expect(flutterByLabelOrText(page, 'Masuk Akun')).toBeVisible();
-    await page.reload();
-    await ensureFlutterSemantics(page, 'Masuk Akun');
-  });
+  }
 
   test('Admin can open the kitchen and cashier dashboards', async ({page}) => {
     await loginStaff(page, 'admin', process.env.ADMIN_USERNAME ?? 'admin',
-      process.env.ADMIN_PASSWORD ?? 'admin123');
+      process.env.ADMIN_PASSWORD!);
     await expect(flutterByLabelOrText(page, 'Dashboard Admin')).toBeVisible();
     await flutterByLabelOrText(page, 'Buka Kasir').click();
     await expect(flutterByLabelOrText(page, 'Dashboard Kasir')).toBeVisible();

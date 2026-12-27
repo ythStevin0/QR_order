@@ -3,17 +3,11 @@ import '../theme/app_theme.dart';
 
 class FoodVisualMeta {
   final String imageUrl;
-  final String prepTime;
-  final double rating;
-  final String calories;
   final IconData icon;
   final List<String> quickOptions;
 
   const FoodVisualMeta({
     required this.imageUrl,
-    required this.prepTime,
-    required this.rating,
-    required this.calories,
     required this.icon,
     required this.quickOptions,
   });
@@ -42,9 +36,6 @@ class FoodVisuals {
     if (lowerName.contains('hompimpa')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?auto=format&fit=crop&w=600&q=80',
-        prepTime: '10-15 mnt',
-        rating: 4.9,
-        calories: '430 kkal',
         icon: Icons.ramen_dining_rounded,
         quickOptions: [
           'Level 1 (Pedas Ringan)',
@@ -58,9 +49,6 @@ class FoodVisuals {
     if (lowerName.contains('suit')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1612929633738-8fe44f7ec841?auto=format&fit=crop&w=600&q=80',
-        prepTime: '8-12 mnt',
-        rating: 4.8,
-        calories: '390 kkal',
         icon: Icons.ramen_dining_rounded,
         quickOptions: [
           'Gurih Original',
@@ -72,9 +60,6 @@ class FoodVisuals {
     if (lowerName.contains('gacoan')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=600&q=80',
-        prepTime: '10-15 mnt',
-        rating: 4.9,
-        calories: '450 kkal',
         icon: Icons.ramen_dining_rounded,
         quickOptions: [
           'Level 1 (Pedas Ringan)',
@@ -88,9 +73,6 @@ class FoodVisuals {
     if (lowerName.contains('pangsit')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80',
-        prepTime: '8-10 mnt',
-        rating: 4.9,
-        calories: '280 kkal',
         icon: Icons.bakery_dining_rounded,
         quickOptions: ['Saus Dipisah', 'Sajikan Hangat', 'Ekstra Saus Bangkok'],
       );
@@ -98,9 +80,6 @@ class FoodVisuals {
     if (lowerName.contains('udang keju')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1534422298391-e4f8c172dddb?auto=format&fit=crop&w=600&q=80',
-        prepTime: '10-12 mnt',
-        rating: 4.9,
-        calories: '320 kkal',
         icon: Icons.lunch_dining_rounded,
         quickOptions: ['Saus Dipisah', 'Sajikan Hangat', 'Ekstra Saus Mayo'],
       );
@@ -108,9 +87,6 @@ class FoodVisuals {
     if (lowerName.contains('siomay')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1496116218417-1a781b1c416c?auto=format&fit=crop&w=600&q=80',
-        prepTime: '8-10 mnt',
-        rating: 4.8,
-        calories: '240 kkal',
         icon: Icons.rice_bowl_rounded,
         quickOptions: ['Saus Dipisah', 'Sajikan Hangat', 'Ekstra Saus Bangkok'],
       );
@@ -118,9 +94,6 @@ class FoodVisuals {
     if (lowerName.contains('gobak')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?auto=format&fit=crop&w=600&q=80',
-        prepTime: '3-5 mnt',
-        rating: 4.8,
-        calories: '180 kkal',
         icon: Icons.local_drink_rounded,
         quickOptions: ['Es Sedikit (Less Ice)', 'Es Normal', 'Manis Sedang'],
       );
@@ -128,9 +101,6 @@ class FoodVisuals {
     if (lowerName.contains('petak')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1551024709-8f23befc6f87?auto=format&fit=crop&w=600&q=80',
-        prepTime: '3-5 mnt',
-        rating: 4.7,
-        calories: '150 kkal',
         icon: Icons.local_drink_rounded,
         quickOptions: ['Es Sedikit (Less Ice)', 'Es Normal', 'Manis Sedang'],
       );
@@ -138,9 +108,6 @@ class FoodVisuals {
     if (lowerName.contains('teh')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?auto=format&fit=crop&w=600&q=80',
-        prepTime: '2-4 mnt',
-        rating: 4.8,
-        calories: '90 kkal',
         icon: Icons.emoji_food_beverage_rounded,
         quickOptions: ['Es Sedikit (Less Ice)', 'Es Normal', 'Tawar / Tanpa Gula'],
       );
@@ -148,9 +115,6 @@ class FoodVisuals {
     if (lowerName.contains('mineral') || lowerCat.contains('minuman')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1548839140-29a749e1cf4d?auto=format&fit=crop&w=600&q=80',
-        prepTime: '1-2 mnt',
-        rating: 4.9,
-        calories: '0 kkal',
         icon: Icons.water_drop_rounded,
         quickOptions: ['Dingin', 'Suhu Ruang'],
       );
@@ -158,18 +122,12 @@ class FoodVisuals {
     if (lowerCat.contains('dimsum')) {
       return const FoodVisualMeta(
         imageUrl: 'https://images.unsplash.com/photo-1563245372-f21724e3856d?auto=format&fit=crop&w=600&q=80',
-        prepTime: '8-12 mnt',
-        rating: 4.8,
-        calories: '260 kkal',
         icon: Icons.tapas_rounded,
         quickOptions: ['Saus Dipisah', 'Sajikan Hangat', 'Ekstra Saus Bangkok'],
       );
     }
     return const FoodVisualMeta(
       imageUrl: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=600&q=80',
-      prepTime: '10-15 mnt',
-      rating: 4.8,
-      calories: '400 kkal',
       icon: Icons.restaurant_rounded,
       quickOptions: [
         'Level 1 (Pedas Ringan)',

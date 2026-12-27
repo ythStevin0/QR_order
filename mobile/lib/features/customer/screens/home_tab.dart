@@ -73,24 +73,6 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  authNotifier.openQrTableSheet();
-                },
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(44),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                icon: const Icon(Icons.qr_code_2_rounded),
-                label: const Text(
-                  'Tampilkan QR Semua Meja (Untuk Scan HP)',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-              ),
             ],
           ),
         ),
@@ -111,19 +93,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fillColor = isDark ? AppTheme.surfaceDark : AppTheme.inputFillLight;
 
-    final heroItem = state.menuItems.firstWhere(
-      (m) => m.name.toLowerCase().contains('gacoan'),
-      orElse: () => state.menuItems.isNotEmpty
-          ? state.menuItems.first
-          : const CustomerMenuItem(
-              id: 3,
-              name: 'Mie Gacoan (Pedas Manis)',
-              category: 'Mie Pedas',
-              description: 'Mie pedas manis favorit pelanggan.',
-              price: 15500,
-            ),
-    );
-
+    final heroItem = state.menuItems.firstOrNull;
     final popularList = state.filteredMenu;
 
     if (state.contextError != null) {
@@ -147,10 +117,10 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'QR Meja Tidak Dikenali',
+              Text(
+                state.contextError!.startsWith('QR Meja') ? 'QR Meja Tidak Dikenali' : 'Menu belum tersedia',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
               Text(
@@ -163,6 +133,8 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                 ),
               ),
               const SizedBox(height: 20),
+              if (!state.contextError!.startsWith('QR Meja'))
+                TextButton(onPressed: notifier.loadCatalog, child: const Text('Coba lagi')),
               ElevatedButton.icon(
                 onPressed: () {
                   notifier.clearOrderContext();
@@ -319,7 +291,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
           ],
           // Greeting
           Text(
-            '${state.outletContext?.outletName ?? "Outlet Utama"} • ${state.orderType == "DINE_IN" ? "Meja ${state.tableNumber}" : "Take Away"}',
+            '${state.outletContext?.outletName ?? "Memuat outlet"} • ${state.orderType == "DINE_IN" ? "Meja ${state.tableNumber}" : "Take Away"}',
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
@@ -336,7 +308,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             ),
           ),
           const SizedBox(height: 14),
-          // Vibrant Orange Best-Seller Hero Card matching photo
+          if (heroItem != null)
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -370,7 +342,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Menu Terlaris!',
+                        'Pilihan Menu',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 16,
@@ -379,7 +351,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Cobain ${heroItem.name} favorit pelanggan hari ini.',
+                        heroItem.name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -527,7 +499,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Menu Populer',
+                'Daftar Menu',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               GestureDetector(
@@ -558,10 +530,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             ...popularList.map((item) {
               final qtyInCart = state.quantityForMenu(item.id);
               final isFav = state.favoriteIds.contains(item.id);
-              final meta = FoodVisuals.forItem(
-                name: item.name,
-                category: item.category,
-              );
+
 
               return GestureDetector(
                 onTap: () => _openMealDetail(item),
@@ -636,17 +605,6 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                               children: [
                                 Row(
                                   children: [
-                                    const Icon(Icons.star_rounded,
-                                        size: 14, color: Color(0xFFF59E0B)),
-                                    const SizedBox(width: 3),
-                                    Text(
-                                      '${meta.rating}',
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
                                     Text(
                                       formatRupiah(item.price),
                                       style: const TextStyle(

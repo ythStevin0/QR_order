@@ -270,16 +270,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                           },
                         ),
                       ),
-                      Expanded(
-                        child: _QuickAccessOption(
-                          icon: Icons.qr_code_2_rounded,
-                          label: 'Daftar QR',
-                          color: const Color(0xFF7C3AED),
-                          onTap: () => ref
-                              .read(authProvider.notifier)
-                              .openQrTableSheet(),
-                        ),
-                      ),
                     ],
                   ),
                 ],

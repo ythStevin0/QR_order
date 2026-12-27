@@ -91,7 +91,9 @@ class PaymentServiceTest {
     @DisplayName("createPayment: Successfully creates QRIS payment for pending order")
     void createPaymentSuccess() {
         when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
-        when(gateway.local()).thenReturn(true);
+        when(gateway.enabled()).thenReturn(true);
+        String image = "https://api.midtrans.com/v2/qris/transaction/qr-code";
+        when(gateway.charge(anyString(), eq(order.getTotal()))).thenReturn(image);
         when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         PaymentResponse response = paymentService.createPayment(order.getId(), new CreatePaymentRequest(PaymentProvider.MIDTRANS));
@@ -101,8 +103,8 @@ class PaymentServiceTest {
         assertEquals(PaymentProvider.MIDTRANS, response.provider());
         assertEquals(PaymentStatus.PENDING, response.status());
         assertNotNull(response.reference());
-        assertNotNull(response.qrString());
-        assertTrue(response.qrString().contains("DEMO ONLY"));
+        assertEquals(image, response.qrImageUrl());
+        assertEquals("QR-" + order.getId().toString().replace("-", ""), response.reference());
 
         verify(paymentRepository, times(1)).saveAndFlush(any(Payment.class));
     }
@@ -110,6 +112,7 @@ class PaymentServiceTest {
     @Test
     @DisplayName("createPayment: Throws BadRequestException when order is already PAID")
     void createPaymentAlreadyPaidThrows() {
+        when(gateway.enabled()).thenReturn(true);
         order.transitionTo(OrderStatus.PAID, "TEST");
         when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
 
@@ -224,6 +227,16 @@ class PaymentServiceTest {
         verify(eventPublisher, times(1)).publishEvent(any(Object.class));
     }
     @Test
+    void providerExpiryCancelsAnUnpaidOrderWithoutDispatchingToKitchen() {
+        QrisPayment payment = pending(order, "QR-expired");
+        when(gateway.status("QR-expired", order.getTotal())).thenReturn(QrisGateway.Result.EXPIRED);
+        paymentService.reconcile("QR-expired");
+        assertEquals(OrderStatus.CANCELLED, order.getStatus());
+        assertEquals(PaymentStatus.EXPIRED, payment.getStatus());
+        verifyNoInteractions(outboxEventRepository);
+    }
+
+    @Test
     void lateExpiryNeverCancelsPaidOrder() {
         QrisPayment payment = pending(order, "QR-old");
         order.transitionTo(OrderStatus.PAID, "CASHIER");
@@ -255,9 +268,10 @@ class PaymentServiceTest {
     }
 
     @Test
-    void nonLocalSimulationIsForbidden() {
-        assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                () -> paymentService.simulate(order.getId(), "DEMO-1"));
+    void disabledQrisCannotCreatePayment() {
+        assertThrows(BadRequestException.class, () -> paymentService.createPayment(order.getId(),
+                new CreatePaymentRequest(PaymentProvider.MIDTRANS)));
+        verify(gateway, never()).charge(anyString(), anyLong());
         verifyNoInteractions(paymentRepository, orderRepository);
     }
 }

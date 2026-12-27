@@ -5,6 +5,7 @@ import com.qrorder.catalog.api.dto.MenuItemResponse;
 import com.qrorder.catalog.api.dto.TableContextResponse;
 import com.qrorder.catalog.application.CatalogService;
 import com.qrorder.shared.dto.WebResponse;
+import com.qrorder.payment.infrastructure.QrisGateway;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,14 +17,17 @@ public class CatalogController {
 
     private final CatalogService catalogService;
 
-    public CatalogController(CatalogService catalogService) {
+    private final QrisGateway gateway;
+
+    public CatalogController(CatalogService catalogService, QrisGateway gateway) {
+        this.gateway = gateway;
         this.catalogService = catalogService;
     }
 
     @GetMapping
     public ResponseEntity<WebResponse<TableContextResponse>> getOutletContext(@PathVariable Long outletId) {
         TableContextResponse context = catalogService.getOutletContext(outletId);
-        return ResponseEntity.ok(WebResponse.success(context));
+        return ResponseEntity.ok(WebResponse.success(context.withQris(gateway.enabled())));
     }
 
     @GetMapping("/menu")
@@ -44,6 +48,6 @@ public class CatalogController {
             @PathVariable String tableNumber
     ) {
         TableContextResponse context = catalogService.getTableContext(outletId, tableNumber);
-        return ResponseEntity.ok(WebResponse.success(context));
+        return ResponseEntity.ok(WebResponse.success(context.withQris(gateway.enabled())));
     }
 }

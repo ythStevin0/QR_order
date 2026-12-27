@@ -18,14 +18,18 @@ class CheckoutScreen extends ConsumerStatefulWidget {
 
 class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   final TextEditingController _nameController = TextEditingController();
-  _PaymentMethod _method = _PaymentMethod.qris;
+  late _PaymentMethod _method;
   bool _isSubmitting = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _nameController.text = ref.read(customerProvider).customerName;
+    final state = ref.read(customerProvider);
+    _nameController.text = state.customerName;
+    _method = state.outletContext?.qrisEnabled == true
+        ? _PaymentMethod.qris
+        : _PaymentMethod.cash;
   }
 
   @override
@@ -39,7 +43,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final notifier = ref.read(customerProvider.notifier);
     final api = ref.read(customerApiServiceProvider);
 
-    if (state.cart.isEmpty) return;
+    if (state.cart.isEmpty || _isSubmitting) return;
+    if (state.isLoadingMenu || !state.hasValidContext || state.outletContext?.outletIsOpen != true ||
+        (_method == _PaymentMethod.qris && state.outletContext?.qrisEnabled != true)) {
+      setState(() => _errorMessage = 'Periksa kembali meja dan metode pembayaran sebelum memesan.');
+      return;
+    }
 
     if (state.orderType == 'DINE_IN' && state.tableNumber.trim().isEmpty) {
       setState(() {
@@ -74,11 +83,15 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         items: state.cart,
       );
 
-      CustomerOrderModel? paidOrder;
+      CustomerOrderModel? submittedOrder;
       if (_method == _PaymentMethod.qris) {
         final payment = await api.createQrisPayment(createdOrder.id);
+        if (payment.orderId != createdOrder.id || payment.amount != createdOrder.total ||
+            payment.status != 'PENDING' || payment.qrImageUrl == null) {
+          throw Exception('QRIS belum dapat diverifikasi. Periksa status pesanan sebelum membayar.');
+        }
         if (!mounted) return;
-        paidOrder = await showModalBottomSheet<CustomerOrderModel>(
+        submittedOrder = await showModalBottomSheet<CustomerOrderModel>(
           context: context,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
@@ -89,14 +102,14 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         );
       } else {
         // Only an authenticated cashier can confirm a counter payment.
-        paidOrder = createdOrder;
+        submittedOrder = createdOrder;
       }
 
       if (!mounted) return;
-      if (paidOrder != null) {
+      if (submittedOrder != null) {
         api.finishCheckout();
-        notifier.registerConfirmedOrder(paidOrder);
-        await _showOrderDoneDialog(paidOrder);
+        notifier.trackOrder(submittedOrder);
+        await _showOrderDoneDialog(submittedOrder);
       } else {
         setState(() {
           _isSubmitting = false;
@@ -155,17 +168,20 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
-              Text(
-                order.status == 'PENDING_PAYMENT'
-                    ? 'Tunjukkan kode ${order.id.substring(0, 8).toUpperCase()} ke kasir untuk membayar ${formatRupiah(order.total)} dengan ${_method == _PaymentMethod.cash ? "tunai" : "kartu EDC"}. Pesanan akan masuk dapur setelah pembayaran dikonfirmasi.'
-                    : order.orderType == 'TAKE_AWAY'
-                    ? 'Pesanan Anda telah dikonfirmasi dengan Nomor Antrean #${order.queueNumber ?? "-"} dan langsung masuk ke dapur.'
-                    : 'Pesanan Meja ${order.tableNumber ?? "-"} telah dikonfirmasi dan langsung masuk ke antrean dapur.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  height: 1.45,
-                  color: Colors.grey.shade600,
+              Semantics(
+                container: true,
+                child: Text(
+                  order.status == 'PENDING_PAYMENT'
+                      ? 'Tunjukkan kode ${order.id.substring(0, 8).toUpperCase()} ke kasir untuk membayar ${formatRupiah(order.total)} dengan ${_method == _PaymentMethod.cash ? "tunai" : "kartu EDC"}. Pesanan akan masuk dapur setelah pembayaran dikonfirmasi.'
+                      : order.orderType == 'TAKE_AWAY'
+                      ? 'Pesanan Anda telah dikonfirmasi dengan Nomor Antrean #${order.queueNumber ?? "-"} dan langsung masuk ke dapur.'
+                      : 'Pesanan Meja ${order.tableNumber ?? "-"} telah dikonfirmasi dan langsung masuk ke antrean dapur.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: Colors.grey.shade600,
+                  ),
                 ),
               ),
               const SizedBox(height: 18),
@@ -265,7 +281,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       icon: Icons.table_restaurant_rounded,
                       title: 'Makan di Tempat (Dine-In)',
                       subtitle: state.tableNumber.isNotEmpty
-                          ? 'Meja ${state.tableNumber} • ${state.outletContext?.outletName ?? "Outlet Utama"}'
+                          ? 'Meja ${state.tableNumber} • ${state.outletContext?.outletName ?? ""}'
                           : 'Scan barcode/QR di meja untuk memesan Dine-In',
                       onTap: () {
                         if (state.tableNumber.isNotEmpty) {
@@ -354,14 +370,16 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    _PaymentRadioCard(
-                      selected: _method == _PaymentMethod.qris,
-                      icon: Icons.qr_code_2_rounded,
-                      title: 'QRIS (e-Wallet & Mobile Banking)',
-                      subtitle: 'Scan QR instan — langsung terkonfirmasi',
-                      onTap: () => setState(() => _method = _PaymentMethod.qris),
-                    ),
-                    const SizedBox(height: 8),
+                    if (state.outletContext?.qrisEnabled == true) ...[
+                      _PaymentRadioCard(
+                        selected: _method == _PaymentMethod.qris,
+                        icon: Icons.qr_code_2_rounded,
+                        title: 'QRIS (e-Wallet & Mobile Banking)',
+                        subtitle: 'Pindai QR dan tunggu konfirmasi pembayaran',
+                        onTap: () => setState(() => _method = _PaymentMethod.qris),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     _PaymentRadioCard(
                       selected: _method == _PaymentMethod.cash,
                       icon: Icons.payments_outlined,

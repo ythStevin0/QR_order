@@ -84,7 +84,10 @@ try {
         $env:BACKEND_HOST = '127.0.0.1'
         $env:PORT = '3001'
         $env:QR_TEST_ISOLATED = '1'
-        $env:QR_DEMO_LAN = '0'
+        $env:QR_PHONE_LAN = '0'
+        $env:QR_SETUP_CASHIER1 = $env:CASHIER_PASSWORD = [guid]::NewGuid().ToString('N')
+        $env:QR_SETUP_KITCHEN1 = $env:KITCHEN_PASSWORD = [guid]::NewGuid().ToString('N')
+        $env:QR_SETUP_ADMIN = $env:ADMIN_PASSWORD = [guid]::NewGuid().ToString('N')
         $env:SPRING_DATASOURCE_PASSWORD = $env:QR_TEST_PASSWORD
         $env:SPRING_DATA_REDIS_PASSWORD = $env:QR_TEST_PASSWORD
         $jar = Get-ChildItem -Path target -Filter 'qr-order-api-*.jar' | Sort-Object LastWriteTime -Descending | Select-Object -First 1

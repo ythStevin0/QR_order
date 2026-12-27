@@ -38,6 +38,7 @@ class OutletContextModel {
   final int serviceChargeRate; // basis points (500 = 5%)
   final String? tableNumber;
   final bool tableIsActive;
+  final bool qrisEnabled;
 
   const OutletContextModel({
     required this.outletId,
@@ -46,18 +47,20 @@ class OutletContextModel {
     required this.taxRate,
     required this.serviceChargeRate,
     this.tableNumber,
-    this.tableIsActive = true,
+    this.tableIsActive = false,
+    this.qrisEnabled = false,
   });
 
   factory OutletContextModel.fromJson(Map<String, dynamic> json) {
     return OutletContextModel(
-      outletId: (json['outletId'] as num?)?.toInt() ?? 1,
-      outletName: json['outletName'] as String? ?? 'Outlet Utama',
-      outletIsOpen: json['outletIsOpen'] as bool? ?? true,
-      taxRate: (json['taxRate'] as num?)?.toInt() ?? 1000,
-      serviceChargeRate: (json['serviceChargeRate'] as num?)?.toInt() ?? 500,
+      outletId: (json['outletId'] as num).toInt(),
+      outletName: json['outletName'] as String,
+      outletIsOpen: json['outletIsOpen'] == true,
+      taxRate: (json['taxRate'] as num).toInt(),
+      serviceChargeRate: (json['serviceChargeRate'] as num).toInt(),
       tableNumber: json['tableNumber'] as String?,
-      tableIsActive: json['tableIsActive'] as bool? ?? true,
+      tableIsActive: json['tableIsActive'] == true,
+      qrisEnabled: json['qrisEnabled'] == true,
     );
   }
 }
@@ -219,9 +222,7 @@ class CustomerPaymentModel {
   final String reference;
   final String status;
   final int amount;
-  final String qrString;
   final String? qrImageUrl;
-  final bool simulation;
   final DateTime? expiresAt;
 
   const CustomerPaymentModel({
@@ -231,9 +232,7 @@ class CustomerPaymentModel {
     required this.reference,
     required this.status,
     required this.amount,
-    required this.qrString,
     this.qrImageUrl,
-    this.simulation = false,
     this.expiresAt,
   });
 
@@ -246,8 +245,6 @@ class CustomerPaymentModel {
       status: json['status']?.toString() ?? 'PENDING',
       amount: (json['amount'] as num?)?.toInt() ?? 0,
       qrImageUrl: json['qrImageUrl'] as String?,
-      simulation: json['simulation'] == true,
-      qrString: json['qrString'] as String? ?? '',
       expiresAt: json['expiresAt'] != null
           ? DateTime.tryParse(json['expiresAt'] as String)?.toLocal()
           : null,

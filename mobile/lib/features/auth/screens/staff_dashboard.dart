@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,30 +20,63 @@ class StaffDashboard extends ConsumerStatefulWidget {
 }
 
 class _StaffDashboardState extends ConsumerState<StaffDashboard> {
+  static const _pageSize = 20;
+  // A single keyset request can refresh at most 100 rows. Keep deeper history
+  // intact until the cashier returns to the newest page via refresh.
+  static const _maxRefreshSize = 100;
   final _orders = <CustomerOrderModel>[];
   String? _next;
   String? _error;
   bool _loading = false;
+  Timer? _poll;
+  CancelToken? _backgroundRequest;
 
   @override
   void initState() {
     super.initState();
     _load();
+    if (ref.read(authProvider).stage == AppFlowStage.cashier) {
+      _poll = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (_backgroundRequest == null &&
+            _orders.length <= _maxRefreshSize &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+          _load(silent: true);
+        }
+      });
+    }
   }
 
-  Future<void> _load({String? cursor}) async {
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _backgroundRequest?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({String? cursor, bool silent = false}) async {
     if (_loading) return;
     final id = ref.read(authProvider).grant!.outletId;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    _backgroundRequest?.cancel();
+    final token = silent ? CancelToken() : null;
+    _backgroundRequest = token;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final result = await ApiClient().dio.get(
         '/orders',
-        queryParameters: {'outletId': id, 'cursor': ?cursor},
+        cancelToken: token,
+        queryParameters: {
+          'outletId': id,
+          'cursor': ?cursor,
+          'limit': silent ? _orders.length.clamp(_pageSize, _maxRefreshSize) : _pageSize,
+        },
       );
-      if (!mounted) return;
+      if (!mounted || token?.isCancelled == true) return;
       final page = result.data['data'] as Map<String, dynamic>;
       final items = (page['data'] as List)
           .map((item) => CustomerOrderModel.fromJson(item))
@@ -49,10 +84,15 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
       if (cursor == null) _orders.clear();
       _orders.addAll(items);
       _next = page['nextCursor'];
+      _error = null;
     } on DioException {
+      if (token?.isCancelled == true) return;
       _error = 'Tidak dapat memuat pesanan. Periksa koneksi server.';
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && token?.isCancelled != true) {
+        _backgroundRequest = null;
+        setState(() => _loading = false);
+      }
     }
   }
 

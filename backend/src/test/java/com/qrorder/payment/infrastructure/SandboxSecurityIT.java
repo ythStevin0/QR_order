@@ -21,6 +21,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -51,11 +52,12 @@ class SandboxSecurityIT {
 
     @Test
     void demoAccountsAreDisabled() {
-        assertEquals(0, db.queryForObject("select count(*) from staff_user where is_active", Integer.class));
+        assertEquals(0, db.queryForObject("select count(*) from staff_user where is_active and password_hash = ?", Integer.class, com.qrorder.shared.config.DeploymentConfig.DEFAULT_PASSWORD_HASH));
     }
 
     @Test
     void settlementRequiresSignedNotificationAndVerifiedStatus() throws Exception {
+        mvc.perform(get("/api/v1/outlets/1")).andExpect(jsonPath("$.data.qrisEnabled").value(true));
         String token = "c".repeat(64);
         String order = mvc.perform(post("/api/v1/orders").header("X-Order-Token", token)
                 .header("Idempotency-Key", UUID.randomUUID()).contentType(MediaType.APPLICATION_JSON)
@@ -77,7 +79,7 @@ class SandboxSecurityIT {
         provider.expect(requestTo(API + ref + "/status")).andRespond(withSuccess(data.toString(), MediaType.APPLICATION_JSON));
         mvc.perform(post("/api/v1/orders/" + id + "/payment").header("X-Order-Token", token)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"provider\":\"MIDTRANS\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.simulation").value(false))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.simulation").doesNotExist())
                 .andExpect(jsonPath("$.data.qrImageUrl").value(image));
         mvc.perform(post("/api/v1/orders/" + id + "/payment/simulate").header("X-Order-Token", token)
                 .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());

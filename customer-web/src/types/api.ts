@@ -33,6 +33,7 @@ export interface TableContext {
   serviceChargeRate: number;  // basis points (e.g. 500 = 5%)
   tableNumber: string | null;
   tableIsActive: boolean;
+  qrisEnabled: boolean;
 }
 
 export interface OrderItemRequest {
@@ -80,7 +81,7 @@ export interface OrderResponse {
 }
 
 export interface CreatePaymentRequest {
-  provider: 'MIDTRANS' | 'XENDIT';
+  provider: 'MIDTRANS';
 }
 
 export interface PaymentResponse {
@@ -90,9 +91,7 @@ export interface PaymentResponse {
   reference: string;
   status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED';
   amount: number;
-  qrString: string | null;
   qrImageUrl?: string | null;
-  simulation?: boolean;
   expiresAt: string;
   paidAt?: string | null;
 }

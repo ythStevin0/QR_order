@@ -10,101 +10,18 @@ class CustomerCatalogData {
   final OutletContextModel? context;
   final List<CustomerMenuItem> menu;
   final List<String> availableTables;
-  final bool isOfflineFallback;
   final String? invalidContextError;
 
   const CustomerCatalogData({
     required this.context,
     required this.menu,
     required this.availableTables,
-    this.isOfflineFallback = false,
     this.invalidContextError,
   });
 }
 
 class CustomerApiService {
   final Dio _dio = ApiClient().dio;
-
-  static final List<String> _fallbackTables = List.generate(
-    20,
-    (index) => (index + 1).toString().padLeft(2, '0'),
-  );
-
-  static const List<CustomerMenuItem> _fallbackMenu = [
-    CustomerMenuItem(
-      id: 1,
-      name: 'Mie Hompimpa (Pedas Gurih)',
-      category: 'Mie Pedas',
-      description: 'Mie kenyal pedas asin gurih dengan topping ayam cincang dan pangsit krispi.',
-      price: 15000,
-    ),
-    CustomerMenuItem(
-      id: 2,
-      name: 'Mie Suit (Original Gurih)',
-      category: 'Mie Pedas',
-      description:
-          'Mie original tanpa cabai dengan rasa asin gurih khas bumbu rahasia.',
-      price: 15000,
-    ),
-    CustomerMenuItem(
-      id: 3,
-      name: 'Mie Gacoan (Pedas Manis)',
-      category: 'Mie Pedas',
-      description: 'Mie pedas manis dengan taburan ayam cincang dan kerupuk pangsit renyah.',
-      price: 15500,
-    ),
-    CustomerMenuItem(
-      id: 4,
-      name: 'Pangsit Goreng (Isi 3)',
-      category: 'Dimsum & Camilan',
-      description: 'Pangsit renyah isi olahan daging ayam dan udang dengan saus asam manis.',
-      price: 12000,
-    ),
-    CustomerMenuItem(
-      id: 5,
-      name: 'Udang Keju (Isi 3)',
-      category: 'Dimsum & Camilan',
-      description: 'Olahan udang dengan lelehan keju mozarella di dalam, dibalut tepung roti renyah.',
-      price: 14500,
-    ),
-    CustomerMenuItem(
-      id: 6,
-      name: 'Siomay Ayam (Isi 3)',
-      category: 'Dimsum & Camilan',
-      description: 'Siomay kukus lembut daging ayam pilihan disajikan dengan saus bangkok.',
-      price: 12500,
-    ),
-    CustomerMenuItem(
-      id: 7,
-      name: 'Es Gobak Sodor',
-      category: 'Minuman Segar',
-      description: 'Es manis segar dengan campuran buah cincau, jeli, dan susu kental manis.',
-      price: 9500,
-    ),
-    CustomerMenuItem(
-      id: 8,
-      name: 'Es Petak Umpet',
-      category: 'Minuman Segar',
-      description:
-          'Minuman tropis buah belimbing dan jeruk nipis yang menyegarkan.',
-      price: 9500,
-    ),
-    CustomerMenuItem(
-      id: 9,
-      name: 'Es Teh Manis',
-      category: 'Minuman Segar',
-      description:
-          'Teh melati seduh harum dengan es batu segar pelepas dahaga.',
-      price: 5000,
-    ),
-    CustomerMenuItem(
-      id: 10,
-      name: 'Air Mineral Prima 600ml',
-      category: 'Minuman Segar',
-      description: 'Air mineral murni dingin dan higienis.',
-      price: 4500,
-    ),
-  ];
 
   String _extractError(DioException e) {
     final data = e.response?.data;
@@ -140,19 +57,11 @@ class CustomerApiService {
   }
 
   Future<List<String>> fetchActiveTables(int outletId) async {
-    try {
-      final res = await _dio.get('/outlets/$outletId/tables');
-      final raw = (res.data['data'] ?? []) as List<dynamic>;
-      final tables = raw
-          .map(
-            (e) => (e as Map<String, dynamic>)['tableNumber']?.toString() ?? '',
-          )
-          .where((t) => t.trim().isNotEmpty)
-          .toList();
-      return tables.isEmpty ? _fallbackTables : tables;
-    } catch (_) {
-      return _fallbackTables;
-    }
+    final res = await _dio.get('/outlets/$outletId/tables');
+    return (res.data['data'] as List)
+        .map((entry) => entry['tableNumber'] as String)
+        .where((table) => table.trim().isNotEmpty)
+        .toList();
   }
 
   Future<CustomerCatalogData> fetchCatalog({
@@ -181,9 +90,17 @@ class CustomerApiService {
       final rawMenu = (menuRes.data['data'] ?? []) as List<dynamic>;
       final parsedCtx = OutletContextModel.fromJson(ctxJson);
 
+      if (parsedCtx.outletId != outletId || !parsedCtx.outletIsOpen) {
+        return const CustomerCatalogData(
+          context: null,
+          menu: [],
+          availableTables: [],
+          invalidContextError: 'Outlet tidak tersedia atau sedang tutup.',
+        );
+      }
       if (orderType == 'DINE_IN' &&
           cleanTable.isNotEmpty &&
-          !parsedCtx.tableIsActive) {
+          (!parsedCtx.tableIsActive || parsedCtx.tableNumber != cleanTable)) {
         return CustomerCatalogData(
           context: null,
           menu: const [],
@@ -197,66 +114,21 @@ class CustomerApiService {
         context: parsedCtx,
         menu: rawMenu
             .map((e) => CustomerMenuItem.fromJson(e as Map<String, dynamic>))
+            .where((item) => item.isAvailable)
             .toList(),
         availableTables: tables,
-        isOfflineFallback: false,
       );
-    } on DioException catch (e) {
-      final status = e.response?.statusCode;
-      if (status != null && status >= 400 && status < 500) {
-        final tables = await fetchActiveTables(outletId);
-        return CustomerCatalogData(
-          context: null,
-          menu: const [],
-          availableTables: tables,
-          invalidContextError: orderType == 'DINE_IN' && cleanTable.isNotEmpty
-              ? 'QR Meja "$cleanTable" tidak terdaftar di Outlet #$outletId. Silakan pindai QR resmi di meja Anda.'
-              : _extractError(e),
-        );
-      }
-
-      // Network offline fallback (only validate against known fallback tables 01..20)
-      if (orderType == 'DINE_IN' &&
-          cleanTable.isNotEmpty &&
-          !_fallbackTables.contains(cleanTable)) {
-        return CustomerCatalogData(
-          context: null,
-          menu: const [],
-          availableTables: _fallbackTables,
-          isOfflineFallback: true,
-          invalidContextError:
-              'QR Meja "$cleanTable" tidak dikenali. Silakan pindai ulang QR meja yang valid.',
-        );
-      }
-
+    } catch (error) {
+      final unknownTable = error is DioException &&
+          error.response?.statusCode == 404 &&
+          orderType == 'DINE_IN' && cleanTable.isNotEmpty;
       return CustomerCatalogData(
-        context: OutletContextModel(
-          outletId: outletId,
-          outletName: 'Outlet Utama',
-          outletIsOpen: true,
-          taxRate: 1000,
-          serviceChargeRate: 500,
-          tableNumber: orderType == 'DINE_IN' ? cleanTable : null,
-          tableIsActive: cleanTable.isNotEmpty,
-        ),
-        menu: _fallbackMenu,
-        availableTables: _fallbackTables,
-        isOfflineFallback: true,
-      );
-    } catch (_) {
-      return CustomerCatalogData(
-        context: OutletContextModel(
-          outletId: outletId,
-          outletName: 'Outlet Utama',
-          outletIsOpen: true,
-          taxRate: 1000,
-          serviceChargeRate: 500,
-          tableNumber: orderType == 'DINE_IN' ? cleanTable : null,
-          tableIsActive: cleanTable.isNotEmpty,
-        ),
-        menu: _fallbackMenu,
-        availableTables: _fallbackTables,
-        isOfflineFallback: true,
+        context: null,
+        menu: const [],
+        availableTables: const [],
+        invalidContextError: unknownTable
+            ? 'QR Meja "$cleanTable" tidak terdaftar di Outlet #$outletId. Silakan pindai QR resmi di meja Anda.'
+            : 'Menu tidak dapat dimuat. Periksa koneksi dan coba lagi.',
       );
     }
   }
@@ -336,18 +208,6 @@ class CustomerApiService {
       );
       final data = response.data['data'] as Map<String, dynamic>;
       return CustomerPaymentModel.fromJson(data);
-    } on DioException catch (e) {
-      throw Exception(_extractError(e));
-    }
-  }
-
-  Future<void> simulateQrisWebhook(String orderId, String reference) async {
-    try {
-      await _dio.post(
-        '/orders/$orderId/payment/simulate',
-        options: _guest(orderId),
-        data: {'reference': reference},
-      );
     } on DioException catch (e) {
       throw Exception(_extractError(e));
     }

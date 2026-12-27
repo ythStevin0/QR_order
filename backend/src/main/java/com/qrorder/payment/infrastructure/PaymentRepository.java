@@ -19,7 +19,7 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
 
     @Query(value = """
             select reference from payment where status = 'PENDING' and expires_at <= now()
-            and (reference like 'QR-%' or reference like 'DEMO-%')
+            and reference like 'QR-%'
             order by expires_at limit 50
             """, nativeQuery = true)
     java.util.List<String> overdueReferences();

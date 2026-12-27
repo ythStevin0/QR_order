@@ -8,13 +8,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DeploymentConfigTest {
     @Test
-    void localPaymentsOnlyAllowedInIsolatedLocalProfile() {
+    void localProfileAllowsOnlyCounterPayments() {
         var env = new MockEnvironment();
-        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LOCAL));
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.DISABLED));
         env.setActiveProfiles("local", "prod");
-        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LOCAL));
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.DISABLED));
         env.setActiveProfiles("local");
-        assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.LOCAL));
+        assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.DISABLED));
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.SANDBOX));
     }
 
     @Test
@@ -28,6 +30,11 @@ class DeploymentConfigTest {
         assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));
         env.withProperty("server.ssl.enabled", "true");
         assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.LIVE));
+        assertDoesNotThrow(() -> new DeploymentConfig(env, Mode.DISABLED));
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.SANDBOX));
+        env.setActiveProfiles();
+        assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.SANDBOX));
+        env.setActiveProfiles("prod");
         for (String origin : new String[]{"*", "http://example.org", "https://example.org/path"}) {
             env.withProperty("app.cors.origins", origin);
             assertThrows(IllegalStateException.class, () -> new DeploymentConfig(env, Mode.LIVE));

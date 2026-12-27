@@ -76,7 +76,6 @@ class FakeCustomerApiService extends CustomerApiService {
         ),
       ],
       availableTables: _validTables,
-      isOfflineFallback: false,
     );
   }
 }
@@ -117,6 +116,20 @@ KitchenOrder _buildOrder({
 }
 
 void main() {
+  test('Checkout only offers QRIS when enabled by the server', () {
+    final context = <String, dynamic>{
+      'outletId': 1,
+      'outletName': 'Outlet',
+      'outletIsOpen': true,
+      'taxRate': 0,
+      'serviceChargeRate': 0,
+    };
+    expect(OutletContextModel.fromJson(context).qrisEnabled, isFalse);
+    expect(OutletContextModel.fromJson(context).tableIsActive, isFalse);
+    context['qrisEnabled'] = true;
+    expect(OutletContextModel.fromJson(context).qrisEnabled, isTrue);
+  });
+
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   testWidgets('KDS deep link asks guests to sign in', (tester) async {
@@ -269,6 +282,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Masuk Akun'), findsOneWidget);
     expect(find.text('Scan QR Meja'), findsOneWidget);
+    expect(find.text('Daftar QR'), findsNothing);
     expect(find.text('Meja 12'), findsNothing);
 
     // Skip Sign In -> Scan QR Screen (since no QR was scanned yet)
@@ -282,9 +296,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('tidak terdaftar'), findsOneWidget);
 
-    // Simulate scanning QR Meja 05 -> enters Home Tab dynamically for Meja 05
-    await tester.ensureVisible(find.text('Meja 05'));
-    await tester.tap(find.text('Meja 05'));
+    expect(find.text('Meja 05'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, '05');
+    await tester.tap(find.text('Buka Meja'));
     await tester.pumpAndSettle();
     expect(find.text('Mau Makan Apa Hari Ini?'), findsOneWidget);
     expect(find.text('Outlet Utama • Meja 05'), findsOneWidget);

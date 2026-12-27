@@ -1,16 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
-import { X, Clock, QrCode, Sparkles, AlertTriangle } from 'lucide-react';
+import { X, Clock, QrCode, AlertTriangle } from 'lucide-react';
 import type { PaymentResponse, OrderResponse } from '../types/api';
 import { formatRupiah } from '../utils/format';
-import { api, isUsingMock } from '../api/client';
+import { api } from '../api/client';
 
 interface PaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
   order: OrderResponse | null;
   payment: PaymentResponse | null;
-  onPaymentSuccess: (updatedOrder: OrderResponse) => void;
+  onStatusChange: (updatedOrder: OrderResponse) => void;
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
@@ -18,11 +17,9 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onClose,
   order,
   payment,
-  onPaymentSuccess,
+  onStatusChange,
 }) => {
   const [timeLeft, setTimeLeft] = useState<number>(15 * 60); // 15 mins
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [simError, setSimError] = useState<string | null>(null);
 
   // Expiration countdown
   useEffect(() => {
@@ -47,8 +44,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     const unsubscribe = api.subscribeOrderStatus(
       order.id,
       (updatedOrder) => {
-        if (updatedOrder.status !== 'PENDING_PAYMENT') {
-          onPaymentSuccess(updatedOrder);
+        if (updatedOrder.id === order.id && updatedOrder.status !== 'PENDING_PAYMENT') {
+          onStatusChange(updatedOrder);
         }
       },
       (err) => {
@@ -59,7 +56,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     return () => {
       unsubscribe();
     };
-  }, [isOpen, order?.id, onPaymentSuccess]);
+  }, [isOpen, order?.id, onStatusChange]);
 
   if (!isOpen || !order || !payment) return null;
 
@@ -67,34 +64,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const seconds = timeLeft % 60;
   const isExpired = timeLeft <= 0;
 
-  const handleSimulatePayment = async () => {
-    try {
-      setIsSimulating(true);
-      setSimError(null);
-      await api.simulatePaymentWebhook(order.id, payment.reference);
-      // Wait for SSE broadcast, or fetch order status directly as backup
-      setTimeout(async () => {
-        try {
-          const refreshed = await api.getOrderById(order.id);
-          if (refreshed.status === 'PAID') {
-            onPaymentSuccess(refreshed);
-          }
-        } catch {
-          // ignore
-        }
-      }, 500);
-    } catch (err: any) {
-      setSimError(err.message || 'Gagal simulasi pembayaran');
-    } finally {
-      setIsSimulating(false);
-    }
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/70 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl relative text-center">
         {/* Close button */}
         <button
+          aria-label="Tutup pembayaran"
           onClick={onClose}
           className="absolute top-4 right-4 w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer transition"
         >
@@ -118,19 +93,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="py-12 text-red-600 space-y-2">
               <AlertTriangle className="w-10 h-10 mx-auto" />
               <p className="text-sm font-bold">QRIS Kedaluwarsa</p>
-              <p className="text-xs text-stone-500">Silakan buat pesanan baru</p>
+              <p className="text-xs text-stone-500">Periksa status pesanan sebelum membayar lagi.</p>
             </div>
           ) : (
             <>
               <div className="p-2 bg-white rounded-xl shadow-xs">
                 {payment.qrImageUrl ? (
                   <img src={payment.qrImageUrl} width={190} height={190} alt="QRIS Midtrans" referrerPolicy="no-referrer" />
-                ) : payment.qrString && <QRCodeSVG
-                  value={payment.qrString}
-                  size={190}
-                  level="M"
-                  includeMargin={false}
-                />}
+                ) : <p role="alert">Kode QRIS belum tersedia.</p>}
               </div>
               <p className="text-[11px] text-stone-400 mt-2 font-mono">
                 Ref: {payment.reference}
@@ -153,30 +123,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         <p className="text-[11px] text-stone-500 leading-relaxed mb-4">
           Buka aplikasi e-wallet (GoPay, OVO, ShopeePay, DANA) atau mobile banking pilihanmu lalu scan kode QR di atas.
         </p>
-
-        {/* Dev Mode Simulation Button */}
-        {(payment.simulation || isUsingMock()) && <div className="pt-3 border-t border-stone-100">
-          <button
-            onClick={handleSimulatePayment}
-            disabled={isSimulating || isExpired}
-            className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 active:scale-98 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer transition"
-          >
-            {isSimulating ? (
-              <>
-                <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                <span>Memproses Webhook...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-3.5 h-3.5 text-emerald-200" />
-                <span>Simulasi Bayar Berhasil (Demo Mode)</span>
-              </>
-            )}
-          </button>
-          {simError && (
-            <p className="text-[11px] text-red-500 mt-1.5">{simError}</p>
-          )}
-        </div>}
       </div>
     </div>
   );

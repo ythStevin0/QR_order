@@ -194,10 +194,6 @@ class AuthNotifier extends Notifier<AppAuthState> {
     }
   }
 
-  void openQrTableSheet() {
-    state = state.copyWith(stage: AppFlowStage.qrTableSheet, clearError: true);
-  }
-
   void openCustomerApp() {
     final hasQr = ref.read(customerProvider).hasValidContext;
     state = state.copyWith(
