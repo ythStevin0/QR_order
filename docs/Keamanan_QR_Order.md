@@ -49,7 +49,7 @@ python ops/postgres_backup.py verify D:\backup\order-YYYYMMDD.dump
 - Untuk QRIS Sandbox atau Live, tetapkan `MIDTRANS_SERVER_KEY` dan `MIDTRANS_SIGNATURE_SECRET` sesuai lingkungan merchant. Ambil kedua nilai dari [Access Keys](https://docs.midtrans.com/docs/access-keys). Backend mewajibkan keduanya secara eksplisit. Daftarkan URL notifikasi HTTPS berakhiran `/api/v1/payments/webhook` pada akun merchant. Jangan menyimpan kunci dalam Git, log, kode klien atau riwayat perintah.
 - Compose memublikasikan DB dan Redis hanya pada loopback. Periksa pemetaan port kontainer lama secara terpisah. Pastikan sandi aktual pada volume PostgreSQL lama cocok. Gunakan jaringan privat dan koneksi terenkripsi bila DB atau Redis berada di mesin lain.
 - Migrasi V8–V10 tetap utuh. Setelah Flyway berjalan pada semua profil, akun admin, dapur dan kasir dengan hash sandi bawaan dinonaktifkan dan sesinya dihapus. Akun yang sandinya sudah berubah dipertahankan. Siapkan staf dengan hash BCrypt unik dan peran per outlet lewat proses administrasi tepercaya sebelum membuka layanan. Periksa juga data katalog contoh.
-- Gunakan `start-qr-order.ps1 -Phone` hanya untuk Wi-Fi lokal tepercaya. Build ini mengizinkan HTTP pada origin aplikasi. Gunakan build standar dan proxy HTTPS di produksi. Untuk Android rilis, tentukan `--dart-define=API_BASE_URL=https://HOST/api/v1`.
+- Gunakan `start-qr-order.bat` hanya untuk pengembangan di Wi-Fi lokal tepercaya. Build ini mengizinkan HTTP pada origin aplikasi. Hanya port 3001 yang diperlukan HP. Gunakan build standar dan proxy HTTPS di produksi. Untuk Android rilis, tentukan `--dart-define=API_BASE_URL=https://HOST/api/v1`.
 
 ## Pembayaran
 

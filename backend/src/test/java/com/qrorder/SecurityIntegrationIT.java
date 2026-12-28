@@ -1,13 +1,16 @@
 package com.qrorder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qrorder.identity.infrastructure.LocalStaffSetup;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -30,6 +33,7 @@ class SecurityIntegrationIT {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
+    @Autowired LocalStaffSetup staffSetup;
 
     private final String key = UUID.randomUUID().toString();
     private final String token = "a".repeat(64);
@@ -88,6 +92,19 @@ class SecurityIntegrationIT {
         }
         mvc.perform(get(path).header("X-Order-Token", token))
                 .andExpect(jsonPath("$.data.status").value("PENDING_PAYMENT"));
+    }
+
+    @Test
+    @Transactional
+    void launcherSkipsConfiguredAccountsEvenWhenAnOperatorDisabledOne() {
+        db.update("""
+                UPDATE staff_user SET password_hash = 'managed-test-hash', is_active = (username = 'admin')
+                WHERE username IN ('admin', 'kitchen1')
+                """);
+        String query = "SELECT username, password_hash, is_active FROM staff_user ORDER BY username";
+        var before = db.queryForList(query);
+        staffSetup.run(new DefaultApplicationArguments("--setup-staff"));
+        assertEquals(before, db.queryForList(query));
     }
 
     @Test
