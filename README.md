@@ -2,23 +2,21 @@
 
 ## Pesanan dari HP dan pembayaran di kasir
 
-Jalankan dari `D:\qr_order` dengan Podman, Java 21, Maven, Flutter dan Node.js. Gunakan dua terminal PowerShell. Tutup proses lama dengan Ctrl+C sebelum mengganti versi.
+### Menjalankan di Windows
 
-**Terminal pertama** menyalakan PostgreSQL, Redis dan backend pada port 8080. Pada pemakaian pertama setelah pembaruan, atur tiga sandi berbeda untuk `admin`, `kitchen1` dan `cashier1`. Gunakan minimal 12 karakter dan maksimal 72 byte per sandi.
+1. Sambungkan laptop dan HP ke Wi-Fi tepercaya yang sama. Di File Explorer buka folder `D:\qr_order` dan klik dua kali **`start-qr-order.bat`**.
+2. Jika diminta, buat sandi berbeda untuk `admin`, `kitchen1` dan `cashier1` di jendela peluncur. Ketikan disembunyikan. Gunakan minimal 12 karakter dan maksimal 72 byte. Akun yang sudah diatur akan dilewati saat mulai lagi.
+3. Tunggu [panel QR](http://127.0.0.1:3001/?screen=qr) terbuka otomatis di laptop. Pilih meja aktif dan pindai QR dengan kamera HP. Biarkan laptop menyala dan jendela peluncur terbuka.
 
-```powershell
-powershell.exe -NoProfile -File .\backend\start-local.ps1 -SetupStaff
-```
+**Untuk berhenti**, selesaikan transaksi yang sedang diproses lalu tekan **Enter** di jendela peluncur. Server web dan backend berhenti. PostgreSQL dan Redis tetap berjalan di Podman. Setelah mengubah kode atau berpindah Wi-Fi, jalankan lagi peluncur. Jika IP laptop berubah, pindai QR baru dan perbarui QR cetak.
 
-Untuk penggunaan berikutnya hilangkan `-SetupStaff`. Setelah migrasi, backend menonaktifkan akun bawaan dengan sandi lama dan mencabut sesinya. Opsi penyiapan hanya mengganti sandi bawaan yang dinonaktifkan dan membuat kasir awal jika belum ada. Sandi yang sudah diganti tetap berlaku. Periksa [status backend](http://127.0.0.1:8080/actuator/health) sampai `UP`.
+Jika HP gagal terhubung, pastikan jaringan mengizinkan komunikasi antarperangkat dan firewall Windows mengizinkan Node.js pada jaringan privat. Alamat `127.0.0.1` hanya untuk laptop. HP menggunakan alamat Wi-Fi laptop pada port 3001. Akses staf dan backend pada port 8080 tetap di laptop.
 
-**Terminal kedua** menjalankan aplikasi di port 3001. Tambahkan `-Phone` untuk Wi-Fi tepercaya. Tanpa opsi itu aplikasi hanya mendengarkan di laptop.
+Peluncur memakai Java 21, Maven, Node.js, Flutter dan mesin Podman yang sudah dikonfigurasi dengan PostgreSQL (`qrorder-local-5433` atau `qrorder-pg-5433`) dan Redis (`qrorder-redis`). Peluncur menyalakan layanan, menyiapkan build lokal, lalu memeriksa halaman web dan API. Bila port 3001 atau 8080 terpakai, tutup server lama lebih dulu.
 
-```powershell
-powershell.exe -NoProfile -File .\start-qr-order.ps1 -Phone
-```
+### Menguji alur pesanan
 
-1. Di laptop buka [panel QR](http://127.0.0.1:3001/?screen=qr), pilih meja aktif dan pindai QR dengan kamera HP pada Wi-Fi yang sama. Alamat HP mengikuti IP laptop saat server dimulai. Jika IP berubah, mulai ulang server web dan cetak ulang QR yang memakai IP lama.
+1. Pastikan nomor meja di HP sesuai dengan QR yang dipindai.
 2. Pilih menu dan kirim pesanan. Tunjukkan kode delapan karakter kepada kasir. Untuk take away, nomor antrean muncul setelah pelunasan.
 3. Buka [kasir](http://127.0.0.1:3001/?screen=cashier) di laptop dengan akun `cashier1`. Cocokkan kode dan total. Catat uang yang diterima atau persetujuan transaksi dari mesin EDC. Konfirmasi hanya jika dana sudah diterima.
 4. Buka [layar dapur](http://127.0.0.1:3001/?screen=kds) di profil browser terpisah dengan akun `kitchen1`. Ubah status saat mulai memasak, siap saji dan selesai. Akun `admin` dapat membuka kedua layar.

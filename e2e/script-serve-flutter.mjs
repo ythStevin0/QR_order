@@ -25,13 +25,14 @@ function detectLanIp() {
       lowerName.includes('podman') ||
       lowerName.includes('vmware') ||
       lowerName.includes('virtualbox');
+    if (isVirtual) continue;
 
     for (const addr of list) {
-      if (addr.family === 'IPv4' && !addr.internal) {
+      if (addr.family === 'IPv4' && !addr.internal &&
+          /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(addr.address)) {
         candidates.push({
           ip: addr.address,
           score:
-            (isVirtual ? 0 : 100) +
             (lowerName.includes('wi-fi') || lowerName.includes('wlan') ? 50 : 0) +
             (addr.address.startsWith('192.168.') ? 20 : 0),
         });
@@ -202,12 +203,9 @@ if (phoneLan && lanIp !== '127.0.0.1') {
   http.createServer(handleRequest).listen(port, lanIp);
 }
 http.createServer(handleRequest).listen(port, '127.0.0.1', () => {
+  if (phoneLan) return; // The launcher prints the verified links after its API check.
   console.log(`Flutter Web + API Proxy listening on:`);
   console.log(`  - Local PC        : http://127.0.0.1:${port}`);
   console.log(`  - Panel QR Meja   : http://127.0.0.1:${port}/?screen=qr`);
   console.log(`  - Layar Dapur KDS : http://127.0.0.1:${port}/?screen=kds`);
-  if (phoneLan && lanIp !== '127.0.0.1') {
-    console.log(`  - HP Meja 05      : http://${lanIp}:${port}/?outlet=1&table=05`);
-    console.log(`  - HP Take Away    : http://${lanIp}:${port}/?outlet=1&type=takeaway`);
-  }
 });
