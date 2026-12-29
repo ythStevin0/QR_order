@@ -74,6 +74,7 @@ export function App() {
   const [outletId, setOutletId] = useState<number>(initialRoute.outletId);
   const [orderType, setOrderType] = useState<OrderType>(initialRoute.orderType);
   const [tableNumber, setTableNumber] = useState<string>(initialRoute.tableNumber);
+  const [tableHash, setTableHash] = useState(window.location.hash);
 
   // 2. Data State
   const [context, setContext] = useState<TableContext | null>(null);
@@ -106,6 +107,7 @@ export function App() {
       setOutletId(next.outletId);
       setOrderType(next.orderType);
       setTableNumber(next.tableNumber);
+      setTableHash(window.location.hash);
     };
     window.addEventListener('hashchange', onPopOrHash);
     window.addEventListener('popstate', onPopOrHash);
@@ -138,10 +140,12 @@ export function App() {
     try {
       setIsLoading(true);
       setError(null);
+      setContext(null);
+      setMenu([]);
 
       // 1. Require scanned table QR if Dine-In has no table
       if (orderType === 'DINE_IN' && !tableNumber) {
-        setError('Silakan scan kode QR yang tertera di meja Anda (contoh: ?outlet=1&table=05) atau gunakan link Take Away (?outlet=1&type=takeaway).');
+        setError('Pindai QR resmi di meja Anda atau QR Take Away di kasir.');
         setIsLoading(false);
         return;
       }
@@ -171,7 +175,7 @@ export function App() {
 
   useEffect(() => {
     loadData();
-  }, [outletId, orderType, tableNumber]);
+  }, [outletId, orderType, tableNumber, tableHash]);
 
   // Categories list & counts
   const categories = useMemo(() => {
@@ -432,38 +436,6 @@ export function App() {
               )}
             </main>
 
-            {/* Dev Mode Context Switcher (Bottom Helper Pill) */}
-            <div className="px-4 py-2 mt-4 text-center">
-              <div className="inline-flex items-center gap-1.5 p-1 bg-stone-200/70 rounded-full text-[11px] font-semibold text-stone-600">
-                <span className="px-2 text-stone-400">Mode:</span>
-                <button
-                  onClick={() => {
-                    setOrderType('DINE_IN');
-                    setTableNumber('12');
-                  }}
-                  className={`px-2.5 py-1 rounded-full cursor-pointer transition ${
-                    orderType === 'DINE_IN'
-                      ? 'bg-white text-emerald-800 shadow-xs font-bold'
-                      : 'hover:text-stone-900'
-                  }`}
-                >
-                  Meja 12
-                </button>
-                <button
-                  onClick={() => {
-                    setOrderType('TAKE_AWAY');
-                    setTableNumber('');
-                  }}
-                  className={`px-2.5 py-1 rounded-full cursor-pointer transition ${
-                    orderType === 'TAKE_AWAY'
-                      ? 'bg-white text-blue-800 shadow-xs font-bold'
-                      : 'hover:text-stone-900'
-                  }`}
-                >
-                  Take Away
-                </button>
-              </div>
-            </div>
           </>
         )}
 

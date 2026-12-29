@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/qr_code_matrix.dart';
 import '../models/customer_models.dart';
 import '../services/customer_api_service.dart';
+import '../services/visit_storage_stub.dart'
+    if (dart.library.js_interop) '../services/visit_storage_web.dart';
 
 class CustomerState {
   final int outletId;
@@ -157,6 +159,7 @@ class CustomerState {
 
 class CustomerNotifier extends Notifier<CustomerState> {
   Timer? _orderPollingTimer;
+  String? _tableCode;
 
   @override
   CustomerState build() {
@@ -165,6 +168,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
     });
 
     final initialQr = QrPayloadParser.fromUri(Uri.base);
+    _tableCode = initialQr?.tableCode;
     Future.microtask(loadInitialData);
 
     if (initialQr != null) {
@@ -194,6 +198,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
       outletId: state.outletId,
       orderType: state.hasScannedContext ? state.orderType : 'TAKE_AWAY',
       tableNumber: state.hasScannedContext ? state.tableNumber : '',
+      tableCode: _tableCode,
     );
 
     if (result.invalidContextError != null) {
@@ -214,6 +219,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
       isLoadingMenu: false,
       clearContextError: true,
     );
+    if (result.activeOrder != null) trackOrder(result.activeOrder!);
   }
 
   /// Parses & validates a scanned QR code (URL or barcode string) against backend.
@@ -225,11 +231,12 @@ class CustomerNotifier extends Notifier<CustomerState> {
     if (parsed == null) {
       state = state.copyWith(
         contextError:
-            'Format kode QR tidak dikenali. Silakan pindai QR resmi yang tertera di meja atau konter.',
+            'Pindai QR resmi di meja atau tempel tautan lengkapnya. Nomor meja saja tidak berlaku.',
       );
       return false;
     }
 
+    _tableCode = parsed.tableCode;
     state = state.copyWith(
       outletId: parsed.outletId,
       cart: parsed.outletId == state.outletId ? state.cart : const [],
@@ -242,6 +249,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
 
     final result = await api.fetchCatalog(
       outletId: parsed.outletId,
+      tableCode: _tableCode,
       orderType: parsed.orderType,
       tableNumber: parsed.tableNumber,
     );
@@ -266,6 +274,15 @@ class CustomerNotifier extends Notifier<CustomerState> {
       isLoadingMenu: false,
       clearContextError: true,
     );
+    if (result.activeOrder != null) trackOrder(result.activeOrder!);
+    // Rebuild a same-origin URL, never navigate to the host in pasted text.
+    saveVisitUrl(QrPayloadParser.buildQrUrl(
+      baseOrigin: '',
+      outletId: parsed.outletId,
+      orderType: parsed.orderType,
+      tableNumber: parsed.tableNumber,
+      tableCode: parsed.tableCode,
+    ));
     return true;
   }
 
@@ -276,6 +293,7 @@ class CustomerNotifier extends Notifier<CustomerState> {
   }
 
   void clearOrderContext() {
+    _tableCode = null;
     state = state.copyWith(
       hasScannedContext: false,
       tableNumber: '',
@@ -319,7 +337,9 @@ class CustomerNotifier extends Notifier<CustomerState> {
       clearOrderContext();
       return false;
     }
-    return applyScannedQr('MEJA:$targetOutlet:$cleanTable');
+    if (targetOutlet != state.outletId || cleanTable != state.tableNumber || _tableCode == null) return false;
+    await loadInitialData();
+    return state.hasValidContext;
   }
 
   void setCustomerName(String name) {

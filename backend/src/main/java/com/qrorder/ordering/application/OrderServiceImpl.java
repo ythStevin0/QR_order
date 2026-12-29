@@ -2,9 +2,7 @@ package com.qrorder.ordering.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.qrorder.catalog.domain.DiningTable;
 import com.qrorder.catalog.domain.MenuItem;
-import com.qrorder.catalog.infrastructure.DiningTableRepository;
 import com.qrorder.catalog.infrastructure.MenuItemRepository;
 import com.qrorder.ordering.api.dto.CreateOrderRequest;
 import com.qrorder.ordering.api.dto.OrderItemRequest;
@@ -46,7 +44,7 @@ public class OrderServiceImpl implements OrderService {
 
     private final OrderRepository orderRepository;
     private final MenuItemRepository menuItemRepository;
-    private final DiningTableRepository diningTableRepository;
+    private final TableSessions tableSessions;
     private final OutletRepository outletRepository;
     private final IdempotencyKeyRepository idempotencyKeyRepository;
     private final ObjectMapper objectMapper;
@@ -54,14 +52,14 @@ public class OrderServiceImpl implements OrderService {
 
     public OrderServiceImpl(OrderRepository orderRepository,
                             MenuItemRepository menuItemRepository,
-                            DiningTableRepository diningTableRepository,
+                            TableSessions tableSessions,
                             OutletRepository outletRepository,
                             IdempotencyKeyRepository idempotencyKeyRepository,
                             ObjectMapper objectMapper,
                             OrderMetricsService orderMetricsService) {
         this.orderRepository = orderRepository;
         this.menuItemRepository = menuItemRepository;
-        this.diningTableRepository = diningTableRepository;
+        this.tableSessions = tableSessions;
         this.outletRepository = outletRepository;
         this.idempotencyKeyRepository = idempotencyKeyRepository;
         this.objectMapper = objectMapper;
@@ -105,12 +103,8 @@ public class OrderServiceImpl implements OrderService {
             if (request.tableNumber() == null || request.tableNumber().isBlank()) {
                 throw new BadRequestException("tableNumber is required for DINE_IN orders");
             }
-            DiningTable table = diningTableRepository.findByOutletIdAndTableNumber(outlet.getId(), request.tableNumber().trim())
-                    .orElseThrow(() -> new ResourceNotFoundException("Table '%s' not found in outlet %d".formatted(request.tableNumber(), outlet.getId())));
-            if (!table.isActive()) {
-                throw new BadRequestException("Table '%s' is currently inactive".formatted(table.getTableNumber()));
-            }
-            tableNumber = table.getTableNumber();
+            tableNumber = request.tableNumber().trim();
+            tableSessions.checkout(outlet.getId(), tableNumber, guestHash);
         } else {
             // ALUR_SISTEM.md Line 141: customerName wajib untuk take away
             if (request.customerName() == null || request.customerName().isBlank()) {

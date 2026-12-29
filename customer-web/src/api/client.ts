@@ -8,7 +8,14 @@ import type {
 } from '../types/api';
 import { randomSecret } from '../utils/format';
 
-// One secret per checkout. Never place credentials in the URL or an SSE query string.
+// Keep visit credentials private to this tab. The printed QR is not an order token.
+function visitToken(outlet: number, table: string) {
+  const key = 'visit:' + outlet + ':' + table;
+  const token = sessionStorage.getItem(key) ?? randomSecret();
+  sessionStorage.setItem(key, token);
+  return token;
+}
+
 let pending: { body: string; key: string; token: string } | undefined;
 function guestHeaders(orderId: string) {
   const access = JSON.parse(sessionStorage.getItem('qr_order_access') ?? 'null');
@@ -50,9 +57,24 @@ export const api = {
   },
 
   async getTableContext(outletId: number, tableNumber: string): Promise<TableContext> {
-    return await fetchJson<TableContext>(
-      `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`
-    );
+    const code = new URLSearchParams(window.location.hash.slice(1)).get('qr');
+    if (!code) throw new Error('Pindai QR resmi di meja. Nomor meja saja tidak berlaku.');
+    const path = `${BASE_URL}/outlets/${outletId}/tables/${encodeURIComponent(tableNumber)}`;
+    const context = await fetchJson<TableContext>(path);
+    const token = visitToken(outletId, tableNumber);
+    try {
+      const visit = await fetchJson<{ orderId?: string }>(path + '/open', {
+        method: 'POST',
+        headers: { 'X-Table-Code': code, 'X-Order-Token': token },
+      });
+      if (visit.orderId) sessionStorage.setItem('qr_order_access', JSON.stringify({id: visit.orderId, token}));
+    } catch (error) {
+      if (error instanceof ApiHttpError && error.status === 403) {
+        throw new Error('QR meja tidak berlaku. Pindai QR resmi yang ada di meja.');
+      }
+      throw error;
+    }
+    return context;
   },
 
   // 2. Menu Catalog
@@ -63,7 +85,11 @@ export const api = {
   // 3. Ordering
   async createOrder(request: CreateOrderRequest): Promise<OrderResponse> {
     const body = JSON.stringify(request);
-    if (pending?.body !== body) pending = { body, key: randomSecret(), token: randomSecret() };
+    if (pending?.body !== body) {
+      const token = request.orderType === 'DINE_IN' && request.tableNumber
+        ? visitToken(request.outletId, request.tableNumber) : randomSecret();
+      pending = { body, key: randomSecret(), token };
+    }
     const { key, token } = pending;
     const order = await fetchJson<OrderResponse>(BASE_URL + '/orders', {
       method: 'POST',

@@ -1,9 +1,7 @@
 package com.qrorder.ordering.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.qrorder.catalog.domain.DiningTable;
 import com.qrorder.catalog.domain.MenuItem;
-import com.qrorder.catalog.infrastructure.DiningTableRepository;
 import com.qrorder.catalog.infrastructure.MenuItemRepository;
 import com.qrorder.ordering.api.dto.CreateOrderRequest;
 import com.qrorder.ordering.api.dto.OrderItemRequest;
@@ -45,7 +43,7 @@ class OrderServiceTest {
     private MenuItemRepository menuItemRepository;
 
     @Mock
-    private DiningTableRepository diningTableRepository;
+    private TableSessions tableSessions;
 
     @Mock
     private OutletRepository outletRepository;
@@ -64,7 +62,6 @@ class OrderServiceTest {
 
     private Outlet outlet;
     private MenuItem menuItem;
-    private DiningTable table;
 
     @BeforeEach
     void setUp() {
@@ -78,15 +75,12 @@ class OrderServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(menuItem, "id", 1L);
         menuItem.setAvailable(true);
 
-        table = new DiningTable(outlet, "10");
-        table.setActive(true);
     }
 
     @Test
     @DisplayName("createOrder: Successfully creates DINE_IN order with server-calculated price")
     void createDineInOrderSuccess() {
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));
-        when(diningTableRepository.findByOutletIdAndTableNumber(1L, "10")).thenReturn(Optional.of(table));
         when(menuItemRepository.findAllById(List.of(1L))).thenReturn(List.of(menuItem));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -104,6 +98,7 @@ class OrderServiceTest {
         assertNotNull(response);
         assertEquals(OrderStatus.PENDING_PAYMENT, response.status());
         assertEquals("10", response.tableNumber());
+        verify(tableSessions).checkout(1L, "10", "hash");
         assertEquals(40_000L, response.subtotal());       // 2 * 20,000 = 40,000
         assertEquals(4_000L, response.taxAmount());       // 10% of 40,000 = 4,000
         assertEquals(2_000L, response.serviceCharge());   // 5% of 40,000 = 2,000
@@ -145,7 +140,6 @@ class OrderServiceTest {
         menuItem.setAvailable(false); // Sold out
 
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));
-        when(diningTableRepository.findByOutletIdAndTableNumber(1L, "10")).thenReturn(Optional.of(table));
         when(menuItemRepository.findAllById(List.of(1L))).thenReturn(List.of(menuItem));
 
         CreateOrderRequest request = new CreateOrderRequest(

@@ -56,6 +56,74 @@ class SecurityIntegrationIT {
     }
 
     @Test
+    void exclusiveTableVisitAndOrder() throws Exception {
+        String endpoint = "/api/v1/outlets/1/tables/04/open";
+        String staff = cashier();
+        String codes = "/api/v1/outlets/1/table-codes";
+        mvc.perform(get(codes)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/outlets/1/tables")).andExpect(jsonPath("$.data[0].code").doesNotExist());
+        String list = mvc.perform(get(codes).header("Authorization", staff))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String qr = db.queryForObject("select qr_key::text from dining_table where outlet_id=1 and table_number='04'", String.class);
+        assertTrue(list.contains(qr));
+        String second = "b".repeat(64);
+        mvc.perform(post(endpoint).header("X-Order-Token", token)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/outlets/1/tables/05/open").header("X-Order-Token", token)
+                .header("X-Table-Code", qr)).andExpect(status().isForbidden());
+        mvc.perform(dineIn(token, key)).andExpect(status().isConflict());
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> openTable(endpoint, qr, token));
+            var b = pool.submit(() -> openTable(endpoint, qr, second));
+            int first = a.get();
+            assertEquals(java.util.Set.of(200, 409), java.util.Set.of(first, b.get()));
+            String owner = first == 200 ? token : second;
+            String other = first == 200 ? second : token;
+            assertEquals(200, openTable(endpoint, qr, owner));
+            mvc.perform(dineIn(other, key)).andExpect(status().isConflict());
+            db.update("update dining_table set held_until = now() - interval '1 minute' where outlet_id=1 and table_number='04'");
+            mvc.perform(dineIn(owner, key)).andExpect(status().isConflict());
+            assertEquals(200, openTable(endpoint, qr, other));
+            var x = pool.submit(() -> mvc.perform(dineIn(other, key)).andReturn().getResponse());
+            String key2 = UUID.randomUUID().toString();
+            var y = pool.submit(() -> mvc.perform(dineIn(other, key2)).andReturn().getResponse());
+            boolean xWon = x.get().getStatus() == 201;
+            assertEquals(java.util.Set.of(201, 409), java.util.Set.of(x.get().getStatus(), y.get().getStatus()));
+            String orderId = json.readTree((xWon ? x.get() : y.get()).getContentAsString()).at("/data/id").asText();
+            mvc.perform(dineIn(other, xWon ? key : key2)).andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.id").value(orderId));
+            mvc.perform(post(endpoint).header("X-Order-Token", other).header("X-Table-Code", qr))
+                    .andExpect(jsonPath("$.data.orderId").value(orderId));
+            assertEquals(409, openTable(endpoint, qr, owner));
+            String cancel = "/api/v1/outlets/1/unpaid-orders/" + orderId + "/cancel";
+            mvc.perform(post(cancel)).andExpect(status().isUnauthorized());
+            mvc.perform(post(cancel).header("Authorization", staff)).andExpect(status().isNoContent());
+            assertEquals(200, openTable(endpoint, qr, owner));
+
+            var next = mvc.perform(dineIn(owner, UUID.randomUUID().toString()))
+                    .andExpect(status().isCreated()).andReturn().getResponse();
+            String paid = json.readTree(next.getContentAsString()).at("/data/id").asText();
+            mvc.perform(post("/api/v1/orders/" + paid + "/payment/cash")
+                    .header("Authorization", staff).contentType("application/json")
+                    .content("{\"tenderedAmount\":50000}")).andExpect(status().isOk());
+            mvc.perform(post("/api/v1/outlets/1/unpaid-orders/" + paid + "/cancel")
+                    .header("Authorization", staff)).andExpect(status().isConflict());
+            assertEquals(409, openTable(endpoint, qr, other));
+        }
+    }
+
+    private int openTable(String endpoint, String qr, String guest) throws Exception {
+        return mvc.perform(post(endpoint).header("X-Order-Token", guest).header("X-Table-Code", qr))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder dineIn(String guest, String key) {
+        return post("/api/v1/orders").header("X-Order-Token", guest).header("Idempotency-Key", key)
+                .contentType("application/json").content("""
+                        {"outletId":1,"orderType":"DINE_IN","tableNumber":"04","items":[{"menuItemId":1,"quantity":1}]}
+                        """);
+    }
+
+    @Test
     void simultaneousRetriesCreateOneOrderAndOnePaymentEvent() throws Exception {
         try (var workers = Executors.newFixedThreadPool(2)) {
             var first = workers.submit(this::order);

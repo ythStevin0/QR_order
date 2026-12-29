@@ -6,7 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/qr_code_matrix.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../providers/customer_provider.dart';
+import '../../../core/network/api_client.dart';
+
+final _tableCodes = FutureProvider.autoDispose.family<Map<String, String>, int>((ref, outlet) async {
+  final res = await ApiClient().dio.get('/outlets/$outlet/table-codes');
+  return {for (final item in res.data['data'] as List) item['tableNumber'] as String: item['code'] as String};
+});
 
 class TableQrSheetScreen extends ConsumerStatefulWidget {
   const TableQrSheetScreen({super.key});
@@ -163,15 +168,15 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(customerProvider);
-    final customerNotifier = ref.read(customerProvider.notifier);
+    final outletId = ref.watch(authProvider).grant!.outletId;
+    final codes = ref.watch(_tableCodes(outletId));
     final authNotifier = ref.read(authProvider.notifier);
 
-    final tables = state.availableTables;
+    final tables = codes.value ?? const <String, String>{};
 
     final takeawayUrl = QrPayloadParser.buildQrUrl(
       baseOrigin: _baseOrigin,
-      outletId: state.outletId,
+      outletId: outletId,
       orderType: 'TAKE_AWAY',
     );
 
@@ -183,7 +188,7 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded),
           tooltip: 'Kembali',
-          onPressed: () => authNotifier.openCustomerApp(),
+          onPressed: authNotifier.openStaffHome,
         ),
         title: const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -301,12 +306,12 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          if (state.isLoadingMenu)
+          if (codes.isLoading)
             const Center(child: CircularProgressIndicator())
-          else if (state.outletContext == null || state.contextError != null)
+          else if (codes.hasError)
             Column(children: [
-              Text(state.contextError ?? 'Data outlet belum tersedia.'),
-              TextButton(onPressed: customerNotifier.loadCatalog, child: const Text('Coba lagi')),
+              const Text('QR tidak dapat dimuat. Pastikan Anda masuk sebagai kasir atau admin di laptop.'),
+              TextButton(onPressed: () => ref.invalidate(_tableCodes(outletId)), child: const Text('Coba lagi')),
             ])
           else if (_baseOrigin.isEmpty)
             const Text('Masukkan alamat aplikasi sebelum membuat QR.')
@@ -328,13 +333,14 @@ class _TableQrSheetScreenState extends ConsumerState<TableQrSheetScreen> {
                   takeawayUrl,
                   true,
                 ),
-                ...tables.map(
+                ...tables.keys.map(
                   (t) => (
                     'Meja $t',
-                    '${state.outletContext!.outletName} • Dine-In',
+                    'Outlet #$outletId • Dine-In',
                     QrPayloadParser.buildQrUrl(
                       baseOrigin: _baseOrigin,
-                      outletId: state.outletId,
+                      outletId: outletId,
+                      tableCode: tables[t],
                       orderType: 'DINE_IN',
                       tableNumber: t,
                     ),

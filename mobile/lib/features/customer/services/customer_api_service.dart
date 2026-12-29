@@ -5,18 +5,21 @@ import 'package:dio/dio.dart';
 
 import '../../../core/network/api_client.dart';
 import '../models/customer_models.dart';
+import 'visit_storage_stub.dart' if (dart.library.js_interop) 'visit_storage_web.dart';
 
 class CustomerCatalogData {
   final OutletContextModel? context;
   final List<CustomerMenuItem> menu;
   final List<String> availableTables;
   final String? invalidContextError;
+  final CustomerOrderModel? activeOrder;
 
   const CustomerCatalogData({
     required this.context,
     required this.menu,
     required this.availableTables,
     this.invalidContextError,
+    this.activeOrder,
   });
 }
 
@@ -41,6 +44,22 @@ class CustomerApiService {
   ).join();
 
   final Map<String, String> _tokens = {};
+  final Map<String, String> _visits = {};
+
+  String _visit(int outlet, String table) {
+    final key = _sessionKey('visit:$outlet:$table');
+    return _visits.putIfAbsent(key, () {
+      final token = _secret();
+      try {
+        final existing = readVisit(key);
+        if (existing != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(existing)) return existing;
+        saveVisit(key, token);
+      } catch (_) {
+        // Storage may be disabled. The in-memory token still works in this page.
+      }
+      return token;
+    });
+  }
   String? _pendingBody;
   String? _pendingKey;
   String? _pendingToken;
@@ -68,6 +87,7 @@ class CustomerApiService {
     required int outletId,
     required String orderType,
     required String tableNumber,
+    String? tableCode,
   }) async {
     final cleanTable = tableNumber.trim();
     try {
@@ -110,8 +130,27 @@ class CustomerApiService {
         );
       }
 
+      CustomerOrderModel? restored;
+      if (orderType == 'DINE_IN') {
+        if (tableCode == null) {
+          return const CustomerCatalogData(
+            context: null, menu: [], availableTables: [],
+            invalidContextError: 'QR Meja tidak lengkap. Pindai QR terbaru dari staf.',
+          );
+        }
+        final token = _visit(outletId, cleanTable);
+        final visit = await _dio.post('$contextPath/open', options: Options(
+          headers: {'X-Table-Code': tableCode, 'X-Order-Token': token},
+        ));
+        final orderId = visit.data['data']?['orderId'] as String?;
+        if (orderId != null) {
+          _tokens[_sessionKey(orderId)] = token;
+          restored = await getOrderById(orderId);
+        }
+      }
       return CustomerCatalogData(
         context: parsedCtx,
+        activeOrder: restored,
         menu: rawMenu
             .map((e) => CustomerMenuItem.fromJson(e as Map<String, dynamic>))
             .where((item) => item.isAvailable)
@@ -119,6 +158,14 @@ class CustomerApiService {
         availableTables: tables,
       );
     } catch (error) {
+      if (error is DioException && (error.response?.statusCode == 409 || error.response?.statusCode == 403)) {
+        return CustomerCatalogData(
+          context: null, menu: const [], availableTables: const [],
+          invalidContextError: error.response?.statusCode == 409
+              ? 'Meja sedang digunakan. Hubungi staf jika Anda sudah duduk di meja ini.'
+              : 'QR Meja tidak berlaku. Pindai QR resmi yang ada di meja.',
+        );
+      }
       final unknownTable = error is DioException &&
           error.response?.statusCode == 404 &&
           orderType == 'DINE_IN' && cleanTable.isNotEmpty;
@@ -165,7 +212,7 @@ class CustomerApiService {
       final body = _sessionKey(jsonEncode(payload));
       if (body != _pendingBody) {
         _pendingKey = _secret();
-        _pendingToken = _secret();
+        _pendingToken = orderType == 'DINE_IN' ? _visit(outletId, tableNumber!.trim()) : _secret();
         _pendingBody = body;
       }
       final token = _pendingToken!;

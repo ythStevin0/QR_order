@@ -25,7 +25,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
 
   Future<void> _processScannedValue(String rawValue) async {
     final trimmed = rawValue.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty || _isProcessing) return;
 
     setState(() {
       _isProcessing = true;
@@ -275,7 +275,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                     ],
                     const SizedBox(height: 20),
                     const Text(
-                      'Masukkan Kode / URL QR Manual',
+                      'Tautan QR lengkap dari staf',
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -289,7 +289,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                             controller: _manualController,
                             onSubmitted: _processScannedValue,
                             decoration: InputDecoration(
-                              hintText: 'Contoh: 05 atau MEJA:1:05',
+                              hintText: 'Tempel di sini',
                               prefixIcon: const Icon(
                                 Icons.qr_code_rounded,
                                 size: 20,
@@ -310,7 +310,7 @@ class _ScanQrScreenState extends ConsumerState<ScanQrScreen> {
                         ),
                         const SizedBox(width: 8),
                         SizedBox(
-                          height: 46,
+                          height: 48,
                           child: ElevatedButton(
                             onPressed: _isProcessing
                                 ? null

@@ -160,16 +160,12 @@ try {
     $page = Invoke-WebRequest -UseBasicParsing -Uri "$($lan.lanOrigin)/" -TimeoutSec 10
     if ($page.Content -notmatch 'flutter_bootstrap.js') { throw 'Halaman Flutter tidak tersedia di alamat HP.' }
     $tables = Invoke-RestMethod -Uri "$($lan.lanOrigin)/api/v1/outlets/1/tables" -TimeoutSec 10
-    $firstTable = $tables.data | Where-Object { $_.active } | Select-Object -First 1
     Write-Host "QR Order siap. Panel QR laptop   $panel" -ForegroundColor Green
     Write-Host 'Kasir laptop                      http://127.0.0.1:3001/?screen=cashier'
     Write-Host 'Dapur laptop                      http://127.0.0.1:3001/?screen=kds'
     Write-Host "Take away HP                      $($lan.lanOrigin)/?outlet=1&type=takeaway"
-    if ($firstTable) {
-        $table = [Uri]::EscapeDataString($firstTable.tableNumber)
-        Write-Host "Contoh meja aktif di HP           $($lan.lanOrigin)/?outlet=1&table=$table"
-    } else { Write-Warning 'Outlet 1 belum memiliki meja aktif.' }
-    Write-Host 'Pindai QR meja dari panel dengan HP pada Wi-Fi yang sama.'
+    if (!$tables.data) { Write-Warning 'Outlet 1 belum memiliki meja aktif.' }
+    Write-Host 'Masuk sebagai kasir atau admin di panel. Pindai QR meja dengan HP pada Wi-Fi yang sama.'
     if (!$Check) {
         try { Start-Process -FilePath $panel } catch { Write-Warning "Buka $panel di browser laptop." }
         Write-Host 'Biarkan jendela ini terbuka. Tekan Enter untuk menghentikan QR Order.'

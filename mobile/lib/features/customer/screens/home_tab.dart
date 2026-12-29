@@ -118,7 +118,11 @@ class _HomeTabState extends ConsumerState<HomeTab> {
               ),
               const SizedBox(height: 16),
               Text(
-                state.contextError!.startsWith('QR Meja') ? 'QR Meja Tidak Dikenali' : 'Menu belum tersedia',
+                state.contextError!.startsWith('QR Meja')
+                    ? 'QR Meja Tidak Dikenali'
+                    : state.contextError!.startsWith('Meja sedang')
+                        ? 'Meja sedang digunakan'
+                        : 'Menu belum tersedia',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
               ),

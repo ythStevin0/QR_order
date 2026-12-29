@@ -76,9 +76,6 @@ class AuthNotifier extends Notifier<AppAuthState> {
       _expiry?.cancel();
       _client.onUnauthorized = null;
     });
-    if (screen == 'qr' || screen == 'qr-codes') {
-      return const AppAuthState(stage: AppFlowStage.qrTableSheet);
-    }
     if (QrPayloadParser.fromUri(uri) != null) {
       return const AppAuthState(stage: AppFlowStage.customerHome);
     }
@@ -114,6 +111,8 @@ class AuthNotifier extends Notifier<AppAuthState> {
       stage:
           screen == 'kds' ||
               screen == 'admin' ||
+              screen == 'qr' ||
+              screen == 'qr-codes' ||
               screen == 'cashier' ||
               token != null
           ? AppFlowStage.signIn
@@ -126,7 +125,22 @@ class AuthNotifier extends Notifier<AppAuthState> {
     _expiry?.cancel();
     _expiry = Timer(session.expiresAt!.difference(DateTime.now()), _expired);
     state = AppAuthState(session: session, isDarkMode: state.isDarkMode);
+    final screen = ref.read(entryUriProvider).queryParameters['screen']?.toLowerCase();
+    if (screen == 'qr' || screen == 'qr-codes') {
+      for (final role in session.roles) {
+        if (role.role == 'ADMIN' || role.role == 'CASHIER') {
+          state = state.copyWith(stage: AppFlowStage.qrTableSheet, grant: role);
+          return;
+        }
+      }
+    }
     selectRole(session.roles.first);
+  }
+
+  void openTableSheet() {
+    if (state.grant?.role == 'ADMIN' || state.grant?.role == 'CASHIER') {
+      state = state.copyWith(stage: AppFlowStage.qrTableSheet);
+    }
   }
 
   void selectRole(StaffRoleInfo grant) {

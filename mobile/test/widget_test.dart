@@ -36,6 +36,7 @@ class FakeCustomerApiService extends CustomerApiService {
     required int outletId,
     required String orderType,
     required String tableNumber,
+    String? tableCode,
   }) async {
     if (orderType == 'DINE_IN' &&
         tableNumber.isNotEmpty &&
@@ -142,17 +143,23 @@ void main() {
     expect(find.byType(KitchenScreen), findsNothing);
   });
 
-  test('QrPayloadParser parses URLs, paths, and raw table barcodes accurately',
+  const code = '12345678-1234-4234-8234-123456789abc';
+  test('Only complete table QR links can open dine-in sessions',
       () {
+    for (final raw in ['05', 'MEJA:1:05', 'M05', 'https://example.org/?outlet=1&table=05']) {
+      expect(QrPayloadParser.parseRaw(raw), isNull);
+    }
     final fromQuery = QrPayloadParser.parseRaw(
-      'http://192.168.100.193:3001/?outlet=1&table=05',
+      QrPayloadParser.buildQrUrl(baseOrigin: 'https://example.org', outletId: 1,
+          orderType: 'DINE_IN', tableNumber: '05', tableCode: code),
     );
+    expect(fromQuery?.tableCode, code);
     expect(fromQuery?.outletId, 1);
     expect(fromQuery?.orderType, 'DINE_IN');
     expect(fromQuery?.tableNumber, '05');
 
     final fromPath = QrPayloadParser.parseRaw(
-      'http://192.168.100.193:3001/o/2/meja/7',
+      'https://example.org/o/2/meja/7#qr=$code',
     );
     expect(fromPath?.outletId, 2);
     expect(fromPath?.orderType, 'DINE_IN');
@@ -290,14 +297,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Pindai Barcode / QR Meja Anda'), findsOneWidget);
 
-    // Reject invalid QR code (Meja 99)
-    await tester.enterText(find.byType(TextField).first, '99');
+    await tester.enterText(find.byType(TextField).first, '05');
+    await tester.tap(find.text('Buka Meja'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nomor meja saja tidak berlaku'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'https://example.org/?outlet=1&table=99#qr=$code');
     await tester.tap(find.text('Buka Meja'));
     await tester.pumpAndSettle();
     expect(find.textContaining('tidak terdaftar'), findsOneWidget);
 
     expect(find.text('Meja 05'), findsNothing);
-    await tester.enterText(find.byType(TextField).first, '05');
+    await tester.enterText(find.byType(TextField).first, 'https://example.org/?outlet=1&table=05#qr=$code');
     await tester.tap(find.text('Buka Meja'));
     await tester.pumpAndSettle();
     expect(find.text('Mau Makan Apa Hari Ini?'), findsOneWidget);

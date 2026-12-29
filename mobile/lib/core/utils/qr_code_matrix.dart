@@ -7,11 +7,13 @@ class ScannedOrderContext {
   final int outletId;
   final String orderType; // 'DINE_IN' or 'TAKE_AWAY'
   final String tableNumber;
+  final String? tableCode;
 
   const ScannedOrderContext({
     required this.outletId,
     required this.orderType,
     required this.tableNumber,
+    this.tableCode,
   });
 
   bool get isTakeAway => orderType == 'TAKE_AWAY';
@@ -30,6 +32,7 @@ class QrPayloadParser {
   /// Parses a URI (such as [Uri.base] on app startup) for QR context.
   /// Returns `null` when the URI contains no QR table / takeaway routing info.
   static ScannedOrderContext? fromUri(Uri uri) {
+    final code = RegExp(r'^qr=([0-9a-f-]{36})$').firstMatch(uri.fragment)?.group(1);
     final combinedPath = uri.fragment.isNotEmpty && uri.fragment.startsWith('/')
         ? uri.fragment
         : uri.path;
@@ -48,6 +51,7 @@ class QrPayloadParser {
           outletId: outletId,
           orderType: 'DINE_IN',
           tableNumber: table,
+          tableCode: code,
         );
       }
     }
@@ -88,6 +92,7 @@ class QrPayloadParser {
       return ScannedOrderContext(
         outletId: outletId,
         orderType: 'DINE_IN',
+        tableCode: code,
         tableNumber: normalizeTableCode(tableParam),
       );
     }
@@ -110,6 +115,7 @@ class QrPayloadParser {
       final parsedUri = text.startsWith('?') ? Uri.tryParse('/$text') : uri;
       if (parsedUri != null) {
         final fromUrl = fromUri(parsedUri);
+        if (fromUrl?.orderType == 'DINE_IN' && fromUrl?.tableCode == null) return null;
         if (fromUrl != null) return fromUrl;
       }
     }
@@ -133,32 +139,6 @@ class QrPayloadParser {
       );
     }
 
-    // Format: MEJA:1:05 or QRORDER|1|DINE_IN|05
-    final fullCode = RegExp(
-      r'^(?:QRORDER|MEJA|TABLE)[|:_-](\d+)[|:_-](?:DINE_IN[|:_-])?([A-Za-z0-9-]+)$',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (fullCode != null) {
-      return ScannedOrderContext(
-        outletId: int.tryParse(fullCode.group(1)!) ?? defaultOutletId,
-        orderType: 'DINE_IN',
-        tableNumber: normalizeTableCode(fullCode.group(2)!),
-      );
-    }
-
-    // Format: MEJA-05, MEJA 05, M05, or plain 05
-    final simpleTable = RegExp(
-      r'^(?:MEJA|TABLE|M)?[\s:_-]*([0-9]{1,3}[A-Za-z]?)$',
-      caseSensitive: false,
-    ).firstMatch(text);
-    if (simpleTable != null) {
-      return ScannedOrderContext(
-        outletId: defaultOutletId,
-        orderType: 'DINE_IN',
-        tableNumber: normalizeTableCode(simpleTable.group(1)!),
-      );
-    }
-
     return null;
   }
 
@@ -168,6 +148,7 @@ class QrPayloadParser {
     required int outletId,
     required String orderType,
     String tableNumber = '',
+    String? tableCode,
   }) {
     final cleanOrigin = baseOrigin.endsWith('/')
         ? baseOrigin.substring(0, baseOrigin.length - 1)
@@ -176,7 +157,8 @@ class QrPayloadParser {
       return '$cleanOrigin/?outlet=$outletId&type=takeaway';
     }
     final encodedTable = Uri.encodeComponent(normalizeTableCode(tableNumber));
-    return '$cleanOrigin/?outlet=$outletId&table=$encodedTable';
+    if (tableCode == null || tableCode.isEmpty) throw ArgumentError('Kode meja wajib diisi');
+    return '$cleanOrigin/?outlet=$outletId&table=$encodedTable#qr=$tableCode';
   }
 }
 
