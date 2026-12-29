@@ -65,7 +65,14 @@ async function scrollFlutterIntoViewport(page: Page, locator: ReturnType<Page['l
   }
 }
 
-async function openTableCheckout(page: Page, table: string, route = `/?outlet=1&table=${table}`) {
+const tableCodes = new Map<string, string>();
+function tableRoute(table: string) {
+  const code = tableCodes.get(table);
+  if (!code) throw new Error('No QR for table ' + table);
+  return `/?outlet=1&table=${table}#qr=${code}`;
+}
+
+async function openTableCheckout(page: Page, table: string, route = tableRoute(table)) {
   // The QR may advertise the LAN host. Keep the browser on the isolated test server.
   await page.goto(`http://127.0.0.1:3001${route}`);
   await ensureFlutterSemantics(page, 'Mau Makan Apa Hari Ini?');
@@ -105,28 +112,37 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
       const response = await request.get('http://127.0.0.1:3001/api/v1/outlets/1');
       return response.status();
     }, { timeout: 45_000, message: 'Backend outlet 1 belum siap' }).toBe(200);
+    const base = 'http://127.0.0.1:3001/api/v1';
+    const auth = await request.post(base + '/auth/login', {data: {
+      username: process.env.ADMIN_USERNAME ?? 'admin', password: process.env.ADMIN_PASSWORD,
+    }});
+    expect(auth.ok()).toBeTruthy();
+    const codes = await request.get(base + '/outlets/1/table-codes', {
+      headers: {Authorization: 'Bearer ' + (await auth.json()).token},
+    });
+    expect(codes.ok()).toBeTruthy();
+    for (const row of (await codes.json()).data) tableCodes.set(row.tableNumber, row.code);
   });
 
   test('Meja 05 QR opens the real catalog, rejects unknown tables and offers counter payment', async ({
-    context,
+    context, browser,
   }) => {
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
     // 1. Open QR Table Sheet (?screen=qr), enlarge Meja 05 QR modal, & optically decode the rendered QR image!
-    await page.goto('http://127.0.0.1:3001/?screen=qr');
-    await ensureFlutterSemantics(page, 'Panel Kode QR Meja & Take Away');
-    await page.waitForTimeout(400);
-    await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-00-qr-sheet.png') });
+    const panel = await browser.newPage({viewport:{width:1280,height:800}});
+    await loginStaff(panel, 'qr', process.env.ADMIN_USERNAME ?? 'admin', process.env.ADMIN_PASSWORD!);
+    await expect(flutterByLabelOrText(panel, 'Panel Kode QR Meja & Take Away')).toBeVisible();
+    await flutterByLabelOrText(panel, 'Meja 05').click();
+    await expect(panel.getByRole('dialog')).toBeVisible({ timeout: 10_000 });
+    await panel.waitForTimeout(400);
 
-    await flutterByLabelOrText(page, 'Meja 05').click();
-    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(300);
-
-    const modalShot = await page.screenshot();
+    // Keep neighbouring table codes out of the decoder's frame.
+    const modalShot = await panel.screenshot({clip:{x:450,y:150,width:380,height:500}});
     const modalBase64 = `data:image/png;base64,${modalShot.toString('base64')}`;
-    const decodedQrUrl = await page.evaluate(async (dataUrl) => {
+    const decodedQrUrl = await panel.evaluate(async (dataUrl) => {
       const resp = await fetch('http://127.0.0.1:3001/__decode_qr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -135,11 +151,13 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
       const json = (await resp.json()) as { codes?: string[] };
       return json.codes && json.codes.length > 0 ? json.codes[0] : '';
     }, modalBase64);
+    await panel.close();
 
     // Prove the rendered Flutter QR code for Meja 05 optically decodes to table=05!
     const scanned = new URL(decodedQrUrl);
     expect(scanned.searchParams.get('outlet')).toBe('1');
     expect(scanned.searchParams.get('table')).toBe('05');
+    expect(scanned.hash).toBe('#qr=' + tableCodes.get('05'));
 
     // 2. Verify invalid table QR URL (?outlet=1&table=99) is cleanly rejected (FR-C2)
     await page.goto('http://127.0.0.1:3001/?outlet=1&table=99');
@@ -156,9 +174,14 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
       timeout: 15_000,
     });
     await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-02-scan-qr.png') });
+    const manual = page.getByRole('textbox');
+    await manual.click();
+    await manual.pressSequentially('05');
+    await page.getByRole('button', {name: 'Buka Meja'}).click();
+    await expect(flutterByLabelOrText(page, 'Nomor meja saja tidak berlaku')).toBeVisible();
 
     // 4. Follow the QR for Meja 05 directly via URL (skips onboarding, binds to Meja 05)
-    await openTableCheckout(page, '05', scanned.pathname + scanned.search);
+    await openTableCheckout(page, '05', scanned.pathname + scanned.search + scanned.hash);
     await page.screenshot({ path: path.join(ARTIFACT_SCREENSHOT_DIR, 'ui-07-checkout-meja05.png') });
 
     await expect(flutterByLabelOrText(page, 'Pesan dan Bayar di Kasir')).toBeVisible();
@@ -170,13 +193,34 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
   test('Phone shows a retry instead of example items during a catalog outage', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.route('**/api/v1/outlets/1/menu', route => route.fulfill({status: 503, body: '{}'}));
-    await page.goto('http://127.0.0.1:3001/?outlet=1&table=05');
+    await page.goto('http://127.0.0.1:3001' + tableRoute('08'));
     await ensureFlutterSemantics(page, 'Menu belum tersedia');
     await expect(flutterByLabelOrText(page, 'Mie Hompimpa')).toHaveCount(0);
     await page.unroute('**/api/v1/outlets/1/menu');
     await page.getByRole('button', { name: 'Coba lagi', exact: true }).click({ timeout: 8000 });
-    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 05')).toBeVisible();
+    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 08')).toBeVisible();
     await expect(flutterByLabelOrText(page, 'Mie Hompimpa')).toBeVisible();
+  });
+
+  test('One table accepts one tab, rejects guessed links, and survives refresh', async ({page, browser}) => {
+    const base = 'http://127.0.0.1:3001';
+    const route = tableRoute('03');
+    await page.setViewportSize({width:390, height:844});
+    await page.goto(base + route);
+    await ensureFlutterSemantics(page, 'Outlet Utama • Meja 03');
+    await page.reload();
+    await expect(flutterByLabelOrText(page, 'Outlet Utama • Meja 03')).toBeVisible();
+    const second = await browser.newPage({viewport:{width:360,height:800}});
+    try {
+      await second.goto(base + '/?outlet=1&table=03');
+      await ensureFlutterSemantics(second, 'QR Meja Tidak Dikenali');
+      await second.goto(base + '/');
+      await second.goto(base + route);
+      await expect(flutterByLabelOrText(second, 'Meja sedang digunakan')).toBeVisible();
+      await expect(flutterByLabelOrText(second, 'Mau Makan Apa Hari Ini?')).toHaveCount(0);
+      await second.goto('http://localhost:5173' + route);
+      await expect(second.getByText(/Meja sedang digunakan/)).toBeVisible();
+    } finally { await second.close(); }
   });
 
   test('Takeaway waits for cashier confirmation before KDS and queue number', async ({
@@ -325,6 +369,8 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
         await expect(flutterByLabelOrText(page, `Tunjukkan kode ${code}`)).toBeVisible();
         await page.getByRole('button', { name: 'OK' }).click();
         await expect(flutterByLabelOrText(page, 'Pesanan aktif (PENDING_PAYMENT)')).toBeVisible();
+        await page.reload();
+        await expect(flutterByLabelOrText(page, 'Pesanan aktif (PENDING_PAYMENT)')).toBeVisible();
         await expect(flutterByLabelOrText(cashier, code)).toBeVisible();
         await expect(card).toHaveCount(0);
         await cashier.getByRole('button', { name: 'Terima pembayaran' }).click();
@@ -366,6 +412,10 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
         await card.getByRole('button', { name: 'Selesai Diantar' }).click();
         await completed;
         await expect(card).toHaveCount(0);
+        const nextGuest = await browser.newPage();
+        await nextGuest.goto('http://127.0.0.1:3001' + tableRoute(table));
+        await expect(flutterByLabelOrText(nextGuest, 'Outlet Utama • Meja ' + table)).toBeVisible();
+        await nextGuest.close();
         await expect(flutterByLabelOrText(page, 'Pesanan aktif (')).toHaveCount(0);
         await expect(flutterByLabelOrText(cashier, 'Siap Diantar ke Meja')).toHaveCount(0);
         await cashier.reload();

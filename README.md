@@ -6,13 +6,21 @@
 
 1. Sambungkan laptop dan HP ke Wi-Fi tepercaya yang sama. Di File Explorer buka folder `D:\qr_order` dan klik dua kali **`start-qr-order.bat`**.
 2. Jika diminta, buat sandi berbeda untuk `admin`, `kitchen1` dan `cashier1` di jendela peluncur. Ketikan disembunyikan. Gunakan minimal 12 karakter dan maksimal 72 byte. Akun yang sudah diatur akan dilewati saat mulai lagi.
-3. Tunggu [panel QR](http://127.0.0.1:3001/?screen=qr) terbuka otomatis di laptop. Pilih meja aktif dan pindai QR dengan kamera HP. Biarkan laptop menyala dan jendela peluncur terbuka.
+3. Tunggu [panel QR](http://127.0.0.1:3001/?screen=qr) terbuka di laptop. Masuk sebagai kasir atau admin. Pilih meja aktif dan pindai QR dengan kamera HP. Biarkan laptop menyala dan jendela peluncur terbuka.
 
 **Untuk berhenti**, selesaikan transaksi yang sedang diproses lalu tekan **Enter** di jendela peluncur. Server web dan backend berhenti. PostgreSQL dan Redis tetap berjalan di Podman. Setelah mengubah kode atau berpindah Wi-Fi, jalankan lagi peluncur. Jika IP laptop berubah, pindai QR baru dan perbarui QR cetak.
 
 Jika HP gagal terhubung, pastikan jaringan mengizinkan komunikasi antarperangkat dan firewall Windows mengizinkan Node.js pada jaringan privat. Alamat `127.0.0.1` hanya untuk laptop. HP menggunakan alamat Wi-Fi laptop pada port 3001. Akses staf dan backend pada port 8080 tetap di laptop.
 
 Peluncur memakai Java 21, Maven, Node.js, Flutter dan mesin Podman yang sudah dikonfigurasi dengan PostgreSQL (`qrorder-local-5433` atau `qrorder-pg-5433`) dan Redis (`qrorder-redis`). Peluncur menyalakan layanan, menyiapkan build lokal, lalu memeriksa halaman web dan API. Bila port 3001 atau 8080 terpakai, tutup server lama lebih dulu.
+
+### Satu sesi untuk setiap meja
+
+Setelah memperbarui backend dan aplikasi, **ganti semua QR makan di tempat yang lama** dengan QR dari panel staf. Nomor seperti `05`, teks `MEJA:1:05` dan URL lama tanpa kode unik tidak dapat membuka meja. Jika kamera bermasalah, staf bisa menyalin tautan lengkap dari panel. Gunakan hanya QR atau tautan untuk meja pelanggan tersebut.
+
+Saat pelanggan membuka QR yang sah, server menahan meja selama 15 menit untuk memilih menu. Membuka lagi dari tab yang sama memperpanjang waktu ini. Jika belum ada pesanan dan waktunya habis, pindai ulang. Setelah pesanan masuk, meja terkunci sampai pesanan selesai atau dibatalkan. Pertahankan tab untuk memantau pesanan. Pelanggan lain di meja yang sama perlu memesan bersama melalui satu HP. Take away tetap terpisah.
+
+Jika ada pesanan meja yang ditinggalkan, kasir harus memastikan belum ada pembayaran sebelum memilih **Batalkan pesanan** dan mengonfirmasi. Sistem menolak jika ada catatan pembayaran. Jangan membatalkan pesanan untuk sekadar memindahkan pelanggan. Foto atau salinan tautan QR dapat digunakan lagi saat meja kosong. QR ini tidak membuktikan kehadiran fisik.
 
 ### Menguji alur pesanan
 

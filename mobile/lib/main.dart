@@ -12,10 +12,13 @@ import 'features/auth/screens/sign_in_screen.dart';
 import 'features/auth/screens/splash_screen.dart';
 import 'features/customer/screens/main_shell_screen.dart';
 import 'features/customer/screens/scan_qr_screen.dart';
+import 'features/customer/services/visit_storage_stub.dart'
+    if (dart.library.js_interop) 'features/customer/services/visit_storage_web.dart';
 import 'features/customer/screens/table_qr_sheet_screen.dart';
 import 'features/kitchen/screens/kitchen_screen.dart';
 
 Future<void> main() async {
+  preserveQrFragment();
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) {
     SemanticsBinding.instance.ensureSemantics();

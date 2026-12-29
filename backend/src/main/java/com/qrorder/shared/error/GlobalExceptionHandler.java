@@ -84,6 +84,11 @@ public class GlobalExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(com.qrorder.ordering.application.TableSessions.Conflict.class)
+    public ProblemDetail handleTableConflict(com.qrorder.ordering.application.TableSessions.Conflict ex) {
+        return buildProblem(HttpStatus.CONFLICT, "Meja tidak tersedia", ex.getMessage(), "table-conflict");
+    }
+
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ProblemDetail handleOptimisticLock(OptimisticLockingFailureException ex) {
         log.warn("Concurrent update collision [traceId={}]: {}", getTraceId(), ex.getMessage());

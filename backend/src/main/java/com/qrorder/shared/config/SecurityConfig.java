@@ -48,15 +48,18 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
                         "/api/v1/outlets/{outlet}", "/api/v1/outlets/{outlet}/tables",
                         "/api/v1/outlets/{outlet}/tables/{table}", "/api/v1/outlets/{outlet}/menu", "/api/v1/orders/{id}", "/api/v1/orders/{id}/stream").permitAll()
-                .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/orders",
+                .requestMatchers(HttpMethod.POST, "/api/v1/outlets/{outlet}/tables/{table}/open",
+                        "/api/v1/auth/login", "/api/v1/orders",
                         "/api/v1/orders/{id}/payment",
                         "/api/v1/payments/webhook").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/**").hasAnyRole("KITCHEN", "ADMIN")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/{id}/status").hasAnyRole("KITCHEN", "ADMIN")
-                .requestMatchers(HttpMethod.GET, "/api/v1/orders").hasAnyRole("CASHIER", "ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/v1/orders", "/api/v1/outlets/{outlet}/table-codes")
+                        .hasAnyRole("CASHIER", "ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/v1/orders/{id}/payment/cash",
+                        "/api/v1/outlets/{outlet}/unpaid-orders/{id}/cancel",
                         "/api/v1/orders/{id}/payment/edc").hasAnyRole("CASHIER", "ADMIN")
                 .requestMatchers("/actuator/**").hasRole("ADMIN")
                 .anyRequest().denyAll()

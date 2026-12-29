@@ -96,6 +96,34 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
     }
   }
 
+  Future<void> _cancelUnpaid(CustomerOrderModel order) async {
+    final outlet = ref.read(authProvider).grant!.outletId;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('Batalkan pesanan Meja ${order.tableNumber}?'),
+        content: Text('Kode ${order.id.substring(0, 8).toUpperCase()} • ${formatRupiah(order.total)}\n'
+            'Pastikan pelanggan belum membayar. Meja akan tersedia kembali.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Kembali')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Batalkan pesanan')),
+        ],
+      ),
+    );
+    if (!mounted || confirm != true) return;
+    try {
+      await ApiClient().dio.post('/outlets/$outlet/unpaid-orders/${order.id}/cancel');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pesanan dibatalkan.')));
+    } on DioException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Pembatalan gagal. Periksa status pembayaran dan koneksi.'),
+      ));
+    }
+    if (mounted) await _load();
+  }
+
   Future<void> _collect(CustomerOrderModel order) async {
     final success = await showDialog<bool>(
       context: context,
@@ -122,7 +150,14 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
           admin ? 'Dashboard Admin' : 'Dashboard Kasir',
           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
         ),
-        actions: const [StaffActions()],
+        actions: [
+          IconButton(
+            tooltip: 'QR meja',
+            onPressed: actions.openTableSheet,
+            icon: const Icon(Icons.qr_code),
+          ),
+          const StaffActions(),
+        ],
       ),
       body: Center(
         child: ConstrainedBox(
@@ -232,12 +267,17 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
                           ),
                           if (!admin && order.status == 'PENDING_PAYMENT') ...[
                             const SizedBox(height: 10),
-                            FilledButton(
-                              onPressed: _loading
-                                  ? null
-                                  : () => _collect(order),
-                              child: const Text('Terima pembayaran'),
-                            ),
+                            Wrap(spacing: 12, children: [
+                              FilledButton(
+                                onPressed: _loading ? null : () => _collect(order),
+                                child: const Text('Terima pembayaran'),
+                              ),
+                              if (order.isDineIn)
+                                TextButton(
+                                  onPressed: _loading ? null : () => _cancelUnpaid(order),
+                                  child: const Text('Batalkan pesanan'),
+                                ),
+                            ]),
                           ],
                         ],
                       ),
