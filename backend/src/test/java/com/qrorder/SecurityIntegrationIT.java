@@ -2,6 +2,9 @@ package com.qrorder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qrorder.identity.infrastructure.LocalStaffSetup;
+import com.qrorder.kitchen.application.KitchenService;
+import com.qrorder.ordering.api.dto.OrderResponse;
+import com.qrorder.ordering.application.OrderService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -34,9 +37,43 @@ class SecurityIntegrationIT {
     @Autowired JdbcTemplate db;
     @Autowired ObjectMapper json;
     @Autowired LocalStaffSetup staffSetup;
+    @Autowired KitchenService kitchen;
+    @Autowired OrderService orders;
 
     private final String key = UUID.randomUUID().toString();
     private final String token = "a".repeat(64);
+
+    @Test
+    @Transactional
+    void kitchenAndCashierPageThroughTiedTimestampsWithoutLosingLines() {
+        Long outlet = db.queryForObject("INSERT INTO outlet(name) VALUES ('Pagination') RETURNING id", Long.class);
+        db.update("""
+                INSERT INTO orders(id, outlet_id, order_type, status, created_at)
+                SELECT gen_random_uuid(), ?, 'TAKE_AWAY',
+                    CASE WHEN i = 102 THEN 'COMPLETED' ELSE (ARRAY['PAID','PREPARING','READY'])[1+i%3] END,
+                    now() FROM generate_series(1,102) i
+                """, outlet);
+        db.update("""
+                INSERT INTO order_line(order_id, menu_item_id, item_name, unit_price)
+                SELECT id, n, 'Menu', 10000 FROM orders CROSS JOIN generate_series(1,2) n WHERE outlet_id = ?
+                """, outlet);
+        var queue = kitchen.getActiveKitchenOrders(outlet);
+        assertEquals(101, queue.size());
+        assertTrue(queue.stream().allMatch(o -> o.items().size() == 2 && o.status().isActiveInKitchen()));
+        assertEquals(db.queryForList("SELECT id FROM orders WHERE outlet_id=? AND status <> 'COMPLETED' ORDER BY id",
+                UUID.class, outlet), queue.stream().map(OrderResponse::id).toList());
+
+        var first = orders.getOrdersByOutletKeyset(outlet, Integer.MAX_VALUE, null);
+        assertEquals(100, first.data().size());
+        assertTrue(first.hasMore());
+        var next = orders.getOrdersByOutletKeyset(outlet, 100, first.nextCursor());
+        assertFalse(next.hasMore());
+        assertNull(next.nextCursor());
+        var actual = java.util.stream.Stream.concat(first.data().stream(), next.data().stream())
+                .map(OrderResponse::id).toList();
+        assertEquals(db.queryForList("SELECT id FROM orders WHERE outlet_id=? ORDER BY id DESC", UUID.class, outlet),
+                actual);
+    }
 
     private String order() throws Exception {
         String body = mvc.perform(post("/api/v1/orders")

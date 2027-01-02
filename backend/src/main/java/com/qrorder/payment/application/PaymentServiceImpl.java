@@ -80,7 +80,9 @@ public class PaymentServiceImpl implements PaymentService {
         if (request.provider() != PaymentProvider.MIDTRANS || order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BadRequestException("QRIS unavailable for this order or provider");
         }
-        for (Payment pending : paymentRepository.findByOrderIdAndStatus(orderId, PaymentStatus.PENDING)) {
+        Payment pending = paymentRepository.findFirstByOrderIdAndStatusOrderByIdAsc(orderId, PaymentStatus.PENDING)
+                .orElse(null);
+        if (pending != null) {
             if (pending instanceof QrisPayment qr && qr.getExpiresAt() != null &&
                     Instant.now().isBefore(qr.getExpiresAt()) &&
                     qr.getReference().startsWith("QR-") && gateway.acceptsImage(qr.getInvoiceUrl())) {
@@ -140,7 +142,7 @@ public class PaymentServiceImpl implements PaymentService {
         } else {
             payment.markExpired();
             paymentRepository.save(payment);
-            if (paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING).isEmpty()) {
+            if (!paymentRepository.existsByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING)) {
                 order.transitionTo(OrderStatus.CANCELLED, "SYSTEM_TIMEOUT");
                 orderRepository.save(order);
                 eventPublisher.publishEvent(new com.qrorder.ordering.domain.event.OrderStatusChangedEvent(
@@ -155,7 +157,7 @@ public class PaymentServiceImpl implements PaymentService {
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT) {
             throw new BadRequestException("Order cannot accept payment");
         }
-        if (!paymentRepository.findByOrderIdAndStatus(id, PaymentStatus.PENDING).isEmpty()) {
+        if (paymentRepository.existsByOrderIdAndStatus(id, PaymentStatus.PENDING)) {
             throw new BadRequestException("QRIS masih aktif. Tunggu konfirmasi penyedia sebelum menerima pembayaran lain.");
         }
         return order;

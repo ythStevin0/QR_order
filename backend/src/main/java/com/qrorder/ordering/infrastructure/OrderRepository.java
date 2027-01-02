@@ -1,7 +1,6 @@
 package com.qrorder.ordering.infrastructure;
 
 import com.qrorder.ordering.domain.Order;
-import com.qrorder.ordering.domain.OrderStatus;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -9,7 +8,6 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
-import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -25,13 +23,22 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("SELECT o.outlet.id FROM Order o WHERE o.id = :id")
     java.util.Optional<Long> outletForOrder(@Param("id") UUID id);
 
-    @Query("SELECT DISTINCT o FROM Order o LEFT JOIN FETCH o.lines LEFT JOIN FETCH o.outlet WHERE o.outlet.id = :outletId AND o.status IN :statuses ORDER BY o.createdAt ASC")
-    List<Order> findKitchenQueue(
-            @Param("outletId") Long outletId,
-            @Param("statuses") Collection<OrderStatus> statuses
-    );
+    // Keep the literal predicate aligned with the partial index in V15, even for generic plans.
+    String ACTIVE_KITCHEN = """
+        SELECT o FROM Order o
+        WHERE o.outlet.id = :outletId AND o.status IN (PAID, PREPARING, READY)
+        """;
 
-    List<Order> findByOutletIdOrderByCreatedAtDesc(Long outletId);
+    @Query(ACTIVE_KITCHEN + " ORDER BY o.createdAt, o.id")
+    List<Order> findFirstKitchenPage(@Param("outletId") Long outletId, Pageable pageable);
+
+    @Query(ACTIVE_KITCHEN + """
+        AND (o.createdAt, o.id) > (:afterTime, :afterId)
+        ORDER BY o.createdAt, o.id
+        """)
+    List<Order> findNextKitchenPage(@Param("outletId") Long outletId,
+                                    @Param("afterTime") Instant afterTime,
+                                    @Param("afterId") UUID afterId, Pageable pageable);
 
     // Page orders in SQL. Order.lines is batch-loaded to avoid in-memory collection pagination.
     @Query("""
@@ -47,7 +54,7 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Query("""
         SELECT o FROM Order o
         WHERE o.outlet.id = :outletId
-          AND (o.createdAt < :cursorCreatedAt OR (o.createdAt = :cursorCreatedAt AND o.id < :cursorId))
+          AND (o.createdAt, o.id) < (:cursorCreatedAt, :cursorId)
         ORDER BY o.createdAt DESC, o.id DESC
     """)
     List<Order> findNextKeysetPage(

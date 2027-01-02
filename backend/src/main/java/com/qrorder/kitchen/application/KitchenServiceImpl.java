@@ -10,13 +10,16 @@ import com.qrorder.shared.error.ResourceNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -49,14 +52,19 @@ public class KitchenServiceImpl implements KitchenService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<OrderResponse> getActiveKitchenOrders(Long outletId) {
         log.info("Fetching active kitchen queue for outletId={}", outletId);
-        List<OrderStatus> activeStatuses = List.of(OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.READY);
-        List<Order> orders = orderRepository.findKitchenQueue(outletId, activeStatuses);
-        return orders.stream()
-                .map(OrderResponse::from)
-                .toList();
+        // KDS needs the full queue from one snapshot. Batch-load lines only for the current page.
+        var limit = PageRequest.of(0, 100);
+        var result = new ArrayList<OrderResponse>();
+        List<Order> page = orderRepository.findFirstKitchenPage(outletId, limit);
+        while (true) {
+            for (Order order : page) result.add(OrderResponse.from(order));
+            if (page.size() < limit.getPageSize()) return result;
+            Order last = page.getLast();
+            page = orderRepository.findNextKitchenPage(outletId, last.getCreatedAt(), last.getId(), limit);
+        }
     }
 
     @Override

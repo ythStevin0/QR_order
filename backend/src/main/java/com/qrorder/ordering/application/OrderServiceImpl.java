@@ -182,7 +182,11 @@ public class OrderServiceImpl implements OrderService {
         // Fetch effectiveLimit + 1 to check if another page exists without a costly COUNT(*) query
         PageRequest pageRequest = PageRequest.of(0, effectiveLimit + 1);
 
+        if (cursor != null && cursor.length() > 128) throw new BadRequestException("Cursor terlalu panjang.");
         CursorUtils.OrderCursor decodedCursor = CursorUtils.decode(cursor);
+        if (decodedCursor == null && cursor != null && !cursor.isBlank()) {
+            throw new BadRequestException("Cursor tidak valid.");
+        }
         List<Order> orders;
         if (decodedCursor != null) {
             orders = orderRepository.findNextKeysetPage(outletId, decodedCursor.createdAt(), decodedCursor.id(), pageRequest);
