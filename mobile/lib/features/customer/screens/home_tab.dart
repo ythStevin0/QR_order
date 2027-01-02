@@ -7,6 +7,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../models/customer_models.dart';
 import '../providers/customer_provider.dart';
 import '../widgets/qris_payment_sheet.dart';
+import '../widgets/available_promotions.dart';
 import 'meal_detail_screen.dart';
 
 class HomeTab extends ConsumerStatefulWidget {
@@ -168,7 +169,10 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     }
 
     return RefreshIndicator(
-      onRefresh: () => notifier.loadCatalog(),
+      onRefresh: () {
+        ref.invalidate(availablePromotionsProvider);
+        return notifier.loadCatalog();
+      },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
         children: [
@@ -312,6 +316,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
             ),
           ),
           const SizedBox(height: 14),
+          if (state.hasValidContext) const AvailablePromotions(),
           if (heroItem != null)
           Container(
             padding: const EdgeInsets.all(14),

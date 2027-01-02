@@ -4,6 +4,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/food_visuals.dart';
 import '../providers/customer_provider.dart';
+import '../widgets/order_summary.dart';
 import 'checkout_screen.dart';
 
 class CartTab extends ConsumerStatefulWidget {
@@ -34,6 +35,8 @@ class _CartTabState extends ConsumerState<CartTab> {
   Widget build(BuildContext context) {
     final state = ref.watch(customerProvider);
     final notifier = ref.read(customerProvider.notifier);
+    final ready = state.cart.isNotEmpty && state.selectedTabIndex == 2 &&
+        ref.watch(quoteProvider).asData != null && !ref.watch(quoteProvider).isLoading;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final fill = isDark ? AppTheme.surfaceDark : AppTheme.inputFillLight;
 
@@ -337,90 +340,12 @@ class _CartTabState extends ConsumerState<CartTab> {
                   ),
 
                   const SizedBox(height: 16),
-                  // Soft Gray Summary Card matching photo
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: fill,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Subtotal',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: Colors.grey.shade600,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              formatRupiah(state.subtotal),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(
-                              'Pajak (${state.taxRateBps / 100}%) & Layanan (${state.serviceRateBps / 100}%)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey.shade600,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            Text(
-                              formatRupiah(
-                                  state.taxAmount + state.serviceAmount),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 10),
-                          child: Divider(height: 1),
-                        ),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'Total',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            Text(
-                              formatRupiah(state.grandTotal),
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w900,
-                                color: AppTheme.primaryOrange,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
+                  if (state.selectedTabIndex == 2) const OrderSummary(),
                   const SizedBox(height: 16),
                   SizedBox(
                     height: 50,
                     child: ElevatedButton(
-                      onPressed: () {
+                      onPressed: !ready ? null : () {
                         Navigator.of(context).push(
                           MaterialPageRoute<void>(
                             builder: (_) => const CheckoutScreen(),

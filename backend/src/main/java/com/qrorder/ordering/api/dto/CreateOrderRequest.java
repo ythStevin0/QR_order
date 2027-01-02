@@ -23,5 +23,14 @@ public record CreateOrderRequest(
         @Size(max = 500) String notes,
 
         @NotEmpty(message = "Order must contain at least one item")
-        @Size(max = 50) List<@NotNull @Valid OrderItemRequest> items
-) {}
+        @Size(max = 50) List<@NotNull @Valid OrderItemRequest> items,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        @Valid ExpectedPrice expectedPrice
+) {
+    public record ExpectedPrice(Long promotionId, @NotNull @Positive Long total) {}
+
+    public CreateOrderRequest(Long outletId, OrderType orderType, String tableNumber, String customerName,
+                              String notes, List<OrderItemRequest> items) {
+        this(outletId, orderType, tableNumber, customerName, notes, items, null);
+    }
+}

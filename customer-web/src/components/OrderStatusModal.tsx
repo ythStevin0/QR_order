@@ -222,6 +222,12 @@ export const OrderStatusModal: React.FC<OrderStatusModalProps> = ({
             ))}
           </div>
 
+          {currentOrder.discountAmount > 0 && (
+            <div className="flex justify-between gap-2 text-emerald-800 font-semibold text-sm">
+              <span>Promo {currentOrder.promotionName}</span>
+              <span>−{formatRupiah(currentOrder.discountAmount)}</span>
+            </div>
+          )}
           <div className="flex justify-between items-center mt-3 pt-2 border-t border-stone-200 text-sm font-extrabold text-stone-900">
             <span>Total Bayar</span>
             <span className="text-orange-600">{formatRupiah(currentOrder.total)}</span>

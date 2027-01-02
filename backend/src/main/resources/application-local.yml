@@ -10,6 +10,7 @@ server:
   ssl:
     enabled: false
 app:
+  checkout-slots: ${CHECKOUT_SLOTS:3}
   qris:
     mode: DISABLED
   cors:

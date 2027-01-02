@@ -4,7 +4,9 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/customer_models.dart';
+import '../services/customer_api_service.dart';
 import '../providers/customer_provider.dart';
+import '../widgets/order_summary.dart';
 import '../widgets/qris_payment_sheet.dart';
 
 enum _PaymentMethod { qris, cash, edc }
@@ -43,7 +45,9 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     final notifier = ref.read(customerProvider.notifier);
     final api = ref.read(customerApiServiceProvider);
 
-    if (state.cart.isEmpty || _isSubmitting) return;
+    final price = ref.read(quoteProvider);
+    final quote = price.asData?.value;
+    if (state.cart.isEmpty || _isSubmitting || price.isLoading || quote == null) return;
     if (state.isLoadingMenu || !state.hasValidContext || state.outletContext?.outletIsOpen != true ||
         (_method == _PaymentMethod.qris && state.outletContext?.qrisEnabled != true)) {
       setState(() => _errorMessage = 'Periksa kembali meja dan metode pembayaran sebelum memesan.');
@@ -81,6 +85,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         customerName: enteredName,
         notes: state.orderNotes,
         items: state.cart,
+        quote: quote,
       );
 
       CustomerOrderModel? submittedOrder;
@@ -119,6 +124,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
       }
     } catch (e) {
       if (mounted) {
+        if (e is PriceChanged) ref.invalidate(quoteProvider);
         setState(() {
           _isSubmitting = false;
           _errorMessage = e.toString().replaceFirst('Exception: ', '');
@@ -218,6 +224,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(customerProvider);
+    final price = ref.watch(quoteProvider);
     final notifier = ref.read(customerProvider.notifier);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final softFill = isDark ? AppTheme.surfaceDark : AppTheme.inputFillLight;
@@ -404,82 +411,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: softFill,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Column(
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Subtotal (${state.totalCartCount} item)',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.grey.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                formatRupiah(state.subtotal),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Pajak & Biaya Layanan',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: Colors.grey.shade700,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              Text(
-                                formatRupiah(state.taxAndServiceAmount),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 10),
-                            child: Divider(height: 1),
-                          ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'Total Pembayaran',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              Text(
-                                formatRupiah(state.grandTotal),
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppTheme.primaryOrange,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                    const OrderSummary(),
                     if (_errorMessage != null) ...[
                       const SizedBox(height: 12),
                       Container(
@@ -503,7 +435,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
                     SizedBox(
                       height: 50,
                       child: ElevatedButton(
-                        onPressed: _isSubmitting ? null : _submitCheckout,
+                        onPressed: _isSubmitting || price.isLoading || price.asData == null ? null : _submitCheckout,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.primaryOrange,
                           foregroundColor: Colors.white,

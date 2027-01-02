@@ -31,6 +31,45 @@ Jika ada pesanan meja yang ditinggalkan, kasir harus memastikan belum ada pembay
 
 Pesanan tersimpan di PostgreSQL. Gunakan data uji terpisah untuk latihan. Jangan membuka server HTTP lokal ke internet. Hindari mencampur transaksi latihan lama dengan pembukuan outlet.
 
+## Promo otomatis per outlet
+
+Semua pelanggan, termasuk tamu tanpa akun, dapat memperoleh diskon saat makan di tempat atau membeli untuk dibawa pulang. Pelanggan cukup memilih menu. Kuota dihitung per pesanan sehingga orang yang sama bisa memakainya lagi selama syarat terpenuhi. Versi ini belum mendukung voucher pribadi atau kode yang diketik pelanggan.
+
+### Membuat promo dari laptop
+
+1. Jalankan `start-qr-order.bat` dengan kode terbaru. Saat backend mulai, Flyway memasang [V16](backend/src/main/resources/db/migration/V16__outlet_promotions.sql). Daftar promo awal kosong.
+2. Masuk ke [Dashboard Admin](http://127.0.0.1:3001/?screen=admin) sebagai admin outlet. Pilih **Kelola Promo → Buat Promo**.
+3. Isi nama, persentase diskon, minimum belanja, maksimum potongan per pesanan dan kuota. Pilih **Semua menu** atau **Pilih menu**. Untuk pilihan kedua, hanya harga menu yang dipilih yang masuk perhitungan minimum dan diskon.
+4. Periksa anggaran maksimum dan jadwal sesuai waktu perangkat admin. Pilih **Simpan Promo**. Promo otomatis berlaku mulai waktu yang dipilih hingga sebelum waktu selesai. Untuk mengganti syarat, jeda promo lama dengan sakelar lalu buat promo baru.
+5. Pindai QR dari HP, lihat syarat di menu, lalu periksa potongan dan total di keranjang. Muat ulang daftar admin setelah pesanan dikirim untuk melihat sisa kuota.
+
+**Contoh untuk jam sepi.** Pilih menu yang marginnya cukup. Tawarkan diskon 10% untuk pembelian menu tersebut minimal Rp30.000, maksimal Rp5.000 per pesanan, dengan kuota 20 pesanan. Biaya potongan paling tinggi Rp100.000. Jika pelanggan membeli makanan yang ikut promo senilai Rp40.000 dan minuman di luar promo Rp10.000, potongannya Rp4.000. Pajak dan biaya layanan dihitung dari Rp46.000 sesuai tarif outlet.
+
+### Saat pelanggan memesan
+
+- Server memilih satu promo dengan potongan rupiah terbesar. Jika sama, promo yang dibuat lebih dulu dipilih. Diskon dibulatkan ke bawah ke rupiah penuh.
+- Melihat keranjang tidak mengurangi kuota. Saat pesanan dikirim, server menghitung ulang dan mengambil satu kuota dalam transaksi yang sama. Jika promo atau total berubah, pelanggan perlu memeriksa harga baru dan mengirim ulang.
+- Nama promo, potongan dan total tersimpan bersama pesanan. Menjeda promo tidak mengubah tagihan yang sudah dibuat.
+- Pesanan yang belum dibayar tetap memakai kuota. Untuk pesanan promo yang ditinggalkan, termasuk bawa pulang, kasir dapat memilih **Batalkan pesanan** setelah memastikan belum ada pembayaran. Sistem menolak pembatalan ini jika ada catatan pembayaran. Pembatalan yang berhasil mengembalikan satu kuota.
+
+### Saat banyak pelanggan memesan bersamaan
+
+Redis membatasi jumlah permintaan yang sedang diproses sebelum backend meminjam koneksi PostgreSQL. Daftar promo publik, perhitungan harga dan pengiriman pesanan memakai slot bersama di semua outlet dan replika API. Semua keranjang melalui pemeriksaan ini karena server menentukan promo dari isi pesanan.
+
+| Profil | Total slot | Boleh lihat promo atau hitung harga saat | Koneksi HikariCP per proses |
+|---|---:|---:|---:|
+| Lokal | 3 | 0–1 slot terpakai | 4 |
+| Produksi | 6 | 0–4 slot terpakai | 10 |
+
+Satu slot terakhir diprioritaskan untuk mengirim pesanan. Atur variabel lingkungan `CHECKOUT_SLOTS` secara konsisten di semua replika yang memakai Redis dan database yang sama. Nilai minimum 1 memberi satu slot bersama tanpa prioritas. Nilai bawaan perlu dievaluasi dengan beban outlet. Kasir, dapur, pembayaran dan admin tidak mengambil slot ini.
+
+- Redis menjalankan pemeriksaan dan `INCR` secara atomik. Setelah transaksi berhasil atau gagal, backend melepas token miliknya dan menjalankan `DECR`. Token yang ditinggalkan proses kedaluwarsa dalam 60 detik. Batas transaksi Spring untuk ketiga jalur adalah 15 detik.
+- Jika slot penuh atau Redis gagal mengonfirmasi slot, API mengembalikan HTTP 503 dengan `Retry-After: 2`. Tunggu dua detik lalu coba lagi dengan kunci idempotensi yang sama untuk pesanan yang sama. Penolakan ini tidak mengambil kuota promo. Batas per IP tetap berlaku dan memberikan HTTP 429 saat terlampaui.
+- PostgreSQL tetap memutuskan siapa yang mendapat sisa kuota. Jika harga berubah, pelanggan meninjau ulang tagihan sebelum memesan. Gangguan Redis saat melepas slot tidak membatalkan hasil transaksi yang sudah tersimpan.
+- Pantau metrik Micrometer `qr.checkout.slots.rejected` (penuh), `qr.checkout.slots.unavailable` (gagal mengambil slot) dan `qr.checkout.slots.release.failed` (gagal melepas slot).
+
+Uji integrasi lokal memakai PostgreSQL dan Redis sementara. Dua objek `CheckoutSlots` yang berbagi Redis mencoba menahan 32 slot bersamaan dan berhasil mengambil 3 sesuai batas. Dalam uji terpisah, 16 permintaan checkout melalui MockMvc memperebutkan satu kuota promo dan hanya satu pesanan baru tersimpan. Uji ini memeriksa konsistensi. Kapasitas produksi memerlukan pengukuran beban tersendiri.
+
 ## Produksi
 
 Siapkan database, Redis, akun staf per outlet, katalog, alamat publik HTTPS dan rahasia sesuai [panduan deployment](docs/Keamanan_QR_Order.md). Periksa menu, harga, pajak, biaya layanan, status buka dan daftar meja dari migrasi awal sebelum menerima pelanggan. Pertahankan riwayat transaksi. Tinjau referensi lama berawalan `DEMO-` secara terpisah.

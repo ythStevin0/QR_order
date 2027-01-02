@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { api, ApiHttpError } from '../api/client';
+import type { OrderQuote } from '../types/api';
 import { X, Trash2, Plus, Minus, User, MessageSquare, AlertCircle, ShoppingBag, UtensilsCrossed } from 'lucide-react';
 import type { CartItem, TableContext, OrderType } from '../types/api';
 import { formatRupiah } from '../utils/format';
@@ -11,7 +13,7 @@ interface CartDrawerProps {
   orderType: OrderType;
   onUpdateQuantity: (menuItemId: number, delta: number, notes?: string) => void;
   onRemoveItem: (menuItemId: number, notes?: string) => void;
-  onSubmitOrder: (customerName: string, notes: string, payWithQris: boolean) => Promise<void>;
+  onSubmitOrder: (customerName: string, notes: string, payWithQris: boolean, quote: OrderQuote) => Promise<void>;
   isSubmitting: boolean;
   submitError?: string | null;
 }
@@ -34,15 +36,34 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const payWithQris = preferQris && context?.qrisEnabled === true;
   const [nameError, setNameError] = useState(false);
 
+  const [price, setPrice] = useState<{ cart: CartItem[]; quote: OrderQuote }>();
+  const [quoteError, setQuoteError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setPrice(undefined);
+    setQuoteError('');
+    if (!isOpen || !context || !cart.length || isSubmitting) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const quote = await api.quote({
+          outletId: context.outletId, orderType,
+          items: cart.map(c => ({ menuItemId: c.menuItem.id, quantity: c.quantity })),
+        }, controller.signal);
+        if (!controller.signal.aborted) setPrice({ cart, quote });
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setQuoteError(error instanceof ApiHttpError && error.status === 503
+            ? 'Layanan pemesanan sedang sibuk. Tunggu 2 detik.'
+            : 'Gagal memuat harga.');
+        }
+      }
+    }, 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [cart, context, orderType, isOpen, isSubmitting, attempt]);
+
   if (!isOpen) return null;
-
-  const subtotal = cart.reduce((sum, item) => sum + item.menuItem.price * item.quantity, 0);
-  const taxRate = context?.taxRate || 0; // basis points e.g. 1000 = 10%
-  const serviceRate = context?.serviceChargeRate || 0; // e.g. 500 = 5%
-
-  const taxAmount = Math.floor((subtotal * taxRate) / 10000);
-  const serviceAmount = Math.floor((subtotal * serviceRate) / 10000);
-  const grandTotal = subtotal + taxAmount + serviceAmount;
+  const quote = price?.cart === cart ? price.quote : undefined;
 
   const handleCheckout = () => {
     if (orderType === 'TAKE_AWAY' && !customerName.trim()) {
@@ -50,7 +71,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
     setNameError(false);
-    onSubmitOrder(customerName.trim(), orderNotes.trim(), payWithQris);
+    if (quote) onSubmitOrder(customerName.trim(), orderNotes.trim(), payWithQris, quote);
   };
 
   return (
@@ -183,28 +204,44 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               {/* Price Breakdown */}
+              {!quote ? (
+                <div role="status" className="mt-4 text-sm">
+                  {quoteError ? <>
+                    <p>{quoteError}</p>
+                    <button type="button" onClick={() => setAttempt(i => i+1)} className="min-h-11 font-semibold text-orange-800">Coba lagi</button>
+                  </>
+                    : isSubmitting ? 'Mengirim pesanan…' : 'Memeriksa harga dan promo…'}
+                </div>
+              ) : (
               <div className="mt-4 p-3 bg-stone-50 rounded-2xl border border-stone-200/80 space-y-1.5 text-xs">
                 <div className="flex justify-between text-stone-600">
                   <span>Subtotal</span>
-                  <span className="font-semibold text-stone-900">{formatRupiah(subtotal)}</span>
+                  <span className="font-semibold text-stone-900">{formatRupiah(quote.subtotal)}</span>
                 </div>
-                {taxRate > 0 && (
-                  <div className="flex justify-between text-stone-500">
-                    <span>PB1 / Pajak Resto ({taxRate / 100}%)</span>
-                    <span>{formatRupiah(taxAmount)}</span>
+                {quote.discountAmount > 0 && (
+                  <div className="flex justify-between gap-2 font-bold text-emerald-800">
+                    <span>Promo {quote.promotionName}</span>
+                    <span className="shrink-0">−{formatRupiah(quote.discountAmount)}</span>
                   </div>
                 )}
-                {serviceRate > 0 && (
+                {quote.taxAmount > 0 && (
                   <div className="flex justify-between text-stone-500">
-                    <span>Biaya Layanan ({serviceRate / 100}%)</span>
-                    <span>{formatRupiah(serviceAmount)}</span>
+                    <span>PB1 / Pajak Resto</span>
+                    <span>{formatRupiah(quote.taxAmount)}</span>
+                  </div>
+                )}
+                {quote.serviceCharge > 0 && (
+                  <div className="flex justify-between text-stone-500">
+                    <span>Biaya Layanan</span>
+                    <span>{formatRupiah(quote.serviceCharge)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-extrabold text-stone-900 pt-2 border-t border-stone-200">
                   <span>Total Pembayaran</span>
-                  <span className="text-orange-600">{formatRupiah(grandTotal)}</span>
+                  <span className="text-orange-600">{formatRupiah(quote.total)}</span>
                 </div>
               </div>
+              )}
             </>
           )}
 
@@ -234,7 +271,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           <div className="p-4 border-t border-stone-100 bg-white">
             <button
               onClick={handleCheckout}
-              disabled={isSubmitting || !context?.outletIsOpen}
+              disabled={isSubmitting || !context?.outletIsOpen || !quote}
               className="w-full py-3.5 bg-linear-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 disabled:opacity-50 active:scale-98 text-white font-extrabold text-sm rounded-2xl shadow-lg shadow-orange-600/30 flex items-center justify-center gap-2 cursor-pointer transition"
             >
               {isSubmitting ? (
@@ -246,7 +283,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <>
                   <span>{payWithQris ? 'Lanjut Bayar QRIS' : 'Pesan dan Bayar di Kasir'}</span>
                   <span>•</span>
-                  <span>{formatRupiah(grandTotal)}</span>
+                  {quote && <span>{formatRupiah(quote.total)}</span>}
                 </>
               )}
             </button>

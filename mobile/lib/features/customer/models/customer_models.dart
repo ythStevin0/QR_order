@@ -125,6 +125,21 @@ class CustomerOrderLine {
   }
 }
 
+class OrderQuote {
+  final int subtotal, discount, tax, service, total;
+  final int? promotionId;
+  final String? promotionName;
+
+  OrderQuote.fromJson(Map<String, dynamic> value)
+      : subtotal = value['subtotal'] as int,
+        discount = value['discountAmount'] as int,
+        tax = value['taxAmount'] as int,
+        service = value['serviceCharge'] as int,
+        total = value['total'] as int,
+        promotionId = value['promotionId'] as int?,
+        promotionName = value['promotionName'] as String?;
+}
+
 class CustomerOrderModel {
   final String id;
   final int outletId;
@@ -133,6 +148,8 @@ class CustomerOrderModel {
   final int? queueNumber;
   final String? customerName;
   final int subtotal;
+  final int discountAmount;
+  final String? promotionName;
   final int taxAmount;
   final int serviceCharge;
   final int total;
@@ -150,6 +167,8 @@ class CustomerOrderModel {
     this.queueNumber,
     this.customerName,
     required this.subtotal,
+    this.discountAmount = 0,
+    this.promotionName,
     required this.taxAmount,
     required this.serviceCharge,
     required this.total,
@@ -174,6 +193,8 @@ class CustomerOrderModel {
       tableNumber: json['tableNumber'] as String?,
       queueNumber: (json['queueNumber'] as num?)?.toInt(),
       customerName: json['customerName'] as String?,
+      promotionName: json['promotionName'] as String?,
+      discountAmount: json['discountAmount'] as int? ?? 0,
       subtotal: (json['subtotal'] as num?)?.toInt() ?? 0,
       taxAmount: (json['taxAmount'] as num?)?.toInt() ?? 0,
       serviceCharge: (json['serviceCharge'] as num?)?.toInt() ?? 0,

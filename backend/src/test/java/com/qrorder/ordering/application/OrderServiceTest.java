@@ -46,6 +46,9 @@ class OrderServiceTest {
     private TableSessions tableSessions;
 
     @Mock
+    private com.qrorder.promotion.Promotions promotions;
+
+    @Mock
     private OutletRepository outletRepository;
 
     @Mock

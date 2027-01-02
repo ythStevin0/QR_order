@@ -95,6 +95,7 @@ async function openTableCheckout(page: Page, table: string, route = tableRoute(t
 
   await page.getByRole('button', { name: /Keranjang/i }).last().click();
   await expect(flutterByLabelOrText(page, 'Keranjang Saya')).toBeVisible({ timeout: 10_000 });
+  await expect(flutterByLabelOrText(page, 'Total Pembayaran')).toBeVisible();
   await flutterByLabelOrText(page, 'Lanjut ke Checkout').click();
 
   await expect(flutterByLabelOrText(page, 'Checkout')).toBeVisible({ timeout: 10_000 });
@@ -441,5 +442,64 @@ test.describe('QR Order End-to-End Flow (Dynamic Table QR Scan + Backend + Flutt
     await expect(flutterByLabelOrText(page, 'Layar Dapur (KDS)')).toBeVisible();
     await page.getByRole('button', {name: 'Keluar'}).click();
     await expect(flutterByLabelOrText(page, 'Masuk Akun')).toBeVisible();
+  });
+
+  test('Admin creates a capped promo and a guest sees the same price at checkout', async ({page, browser}) => {
+    await loginStaff(page, 'admin', process.env.ADMIN_USERNAME ?? 'admin', process.env.ADMIN_PASSWORD!);
+    await flutterByLabelOrText(page, 'Kelola Promo').click();
+    await expect(flutterByLabelOrText(page, 'Belum ada promo')).toBeVisible();
+    await flutterByLabelOrText(page, 'Buat Promo').click();
+    const fields = page.getByRole('textbox');
+    for (const [i, value] of ['Hemat Siang', '20', '10000', '2500', '5'].entries()) {
+      const input = fields.nth(i);
+      await input.click();
+      await input.press('Control+a');
+      await input.pressSequentially(value, {delay: 40});
+    }
+    const save = flutterByLabelOrText(page, 'Simpan Promo');
+    await scrollFlutterIntoViewport(page, save);
+    const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/promotions'));
+    await save.click();
+    expect((await saved).status()).toBe(200);
+    await expect(flutterByLabelOrText(page, 'Sisa 5 dari 5 pesanan')).toBeVisible();
+    await page.screenshot({path: path.join(ARTIFACT_SCREENSHOT_DIR,'promo-admin.png')});
+    const guest = await browser.newPage({viewport:{width:390,height:844}});
+    try {
+      await openTableCheckout(guest, '18');
+      await expect(flutterByLabelOrText(guest, 'Promo Hemat Siang')).toBeVisible();
+      await guest.screenshot({path:path.join(ARTIFACT_SCREENSHOT_DIR,'promo-phone.png')});
+      const created = guest.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/orders'));
+      await flutterByLabelOrText(guest, 'Pesan dan Bayar di Kasir').click();
+      const {data} = await (await created).json();
+      expect(data.discountAmount).toBe(2500);
+      expect(data.total).toBe(14950);
+      await page.getByRole('button', {name:'Muat ulang'}).click();
+      await expect(flutterByLabelOrText(page, 'Sisa 4 dari 5 pesanan')).toBeVisible();
+
+      // A takeaway customer must be able to review a new price if admin pauses the offer.
+      const web = guest;
+      await web.goto('http://localhost:5173/?outlet=1&type=takeaway');
+      await expect(web.locator('summary').filter({hasText:'Hemat Siang'})).toBeVisible();
+      const card = web.locator('div.bg-white', {
+        has: web.getByRole('heading', {name:'Mie Gacoan (Pedas Manis)'}),
+      }).first();
+      await card.getByRole('button', {name:'Tambah'}).click();
+      await web.getByRole('button', {name:/Tambahkan ke Pesanan/i}).click();
+      await web.getByRole('button', {name:/Lihat Pesanan/i}).click();
+      await expect(web.getByText('Promo Hemat Siang')).toBeVisible();
+      await web.getByPlaceholder(/Masukkan nama Anda untuk dipanggil di kasir/i).fill('Tamu');
+      await flutterByLabelOrText(page, 'Aktifkan promo Hemat Siang').click();
+      await expect(flutterByLabelOrText(page, 'Dijeda')).toBeVisible();
+      const conflict = web.waitForResponse(r => r.url().endsWith('/orders') && r.request().method() === 'POST');
+      const updated = web.waitForResponse(r => r.url().endsWith('/orders/quote') && r.ok());
+      await web.getByRole('button', {name:/Pesan dan Bayar di Kasir/i}).click();
+      expect((await conflict).status()).toBe(409);
+      expect((await (await updated).json()).data.discountAmount).toBe(0);
+      await expect(web.getByText(/Promo atau harga berubah/)).toBeVisible();
+      await expect(web.getByText('Promo Hemat Siang')).toHaveCount(0);
+      await expect(web.getByRole('button', {name:/Pesan dan Bayar di Kasir/i})).toBeEnabled();
+    } finally {
+      await guest.close();
+    }
   });
 });

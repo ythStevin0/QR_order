@@ -89,6 +89,18 @@ public class GlobalExceptionHandler {
         return buildProblem(HttpStatus.CONFLICT, "Meja tidak tersedia", ex.getMessage(), "table-conflict");
     }
 
+    @ExceptionHandler(com.qrorder.promotion.CheckoutSlots.Busy.class)
+    public ProblemDetail handleCheckoutBusy(com.qrorder.promotion.CheckoutSlots.Busy ex,
+                                            jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("Retry-After", "2");
+        return buildProblem(HttpStatus.SERVICE_UNAVAILABLE, "Pemesanan sibuk", ex.getMessage(), "checkout-busy");
+    }
+
+    @ExceptionHandler(com.qrorder.promotion.Promotions.PriceChanged.class)
+    public ProblemDetail handlePriceChange(com.qrorder.promotion.Promotions.PriceChanged ex) {
+        return buildProblem(HttpStatus.CONFLICT, "Harga berubah", ex.getMessage(), "price-changed");
+    }
+
     @ExceptionHandler(OptimisticLockingFailureException.class)
     public ProblemDetail handleOptimisticLock(OptimisticLockingFailureException ex) {
         log.warn("Concurrent update collision [traceId={}]: {}", getTraceId(), ex.getMessage());

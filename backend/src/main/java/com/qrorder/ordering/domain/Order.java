@@ -53,6 +53,22 @@ public class Order {
     @Column(nullable = false)
     private long subtotal = 0;
 
+    @Column(name = "promotion_id", updatable = false)
+    private Long promotionId;
+
+    @Column(name = "promotion_name", length = 80, updatable = false)
+    private String promotionName;
+
+    @Column(name = "discount_amount", nullable = false, updatable = false)
+    private long discountAmount;
+
+    public void applyPromotion(long id, String name, long amount) {
+        if (createdAt != null || amount <= 0) throw new IllegalStateException("Invalid promotion");
+        promotionId = id;
+        promotionName = name;
+        discountAmount = amount;
+    }
+
     @Column(name = "tax_amount", nullable = false)
     private long taxAmount = 0;
 
@@ -131,9 +147,11 @@ public class Order {
         this.subtotal = lines.stream()
                 .mapToLong(l -> l.getUnitPrice() * l.getQuantity())
                 .sum();
-        this.taxAmount = subtotal * taxRateBasisPoints / 10_000;
-        this.serviceCharge = subtotal * serviceChargeRateBasisPoints / 10_000;
-        this.total = subtotal + taxAmount + serviceCharge;
+        long net = subtotal - discountAmount;
+        if (net < 0) throw new IllegalStateException("Discount exceeds subtotal");
+        this.taxAmount = net * taxRateBasisPoints / 10_000;
+        this.serviceCharge = net * serviceChargeRateBasisPoints / 10_000;
+        this.total = net + taxAmount + serviceCharge;
     }
 
     /**
@@ -163,6 +181,9 @@ public class Order {
 
     public String getCustomerName() { return customerName; }
     public long getSubtotal() { return subtotal; }
+    public Long getPromotionId() { return promotionId; }
+    public String getPromotionName() { return promotionName; }
+    public long getDiscountAmount() { return discountAmount; }
     public long getTaxAmount() { return taxAmount; }
     public long getServiceCharge() { return serviceCharge; }
     public long getTotal() { return total; }
