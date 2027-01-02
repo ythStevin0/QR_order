@@ -43,6 +43,7 @@ class StaffAccessTest {
     @MockitoBean KitchenService kitchen;
     @MockitoBean PaymentService payment;
     @MockitoBean OrderService orders;
+    @MockitoBean com.qrorder.promotion.CheckoutSlots slots;
     @MockitoBean OrderRepository repository;
     @MockitoBean AuthService auth;
     @MockitoBean RedisRateLimiter limiter;

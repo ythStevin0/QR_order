@@ -6,6 +6,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.qrorder.ordering.api.dto.CreateOrderRequest;
 import com.qrorder.ordering.api.dto.OrderResponse;
 import com.qrorder.ordering.application.OrderService;
+import com.qrorder.promotion.CheckoutSlots;
 import com.qrorder.shared.dto.WebResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -19,12 +20,20 @@ import java.util.UUID;
 public class OrderController {
 
     private final OrderService orderService;
-
     private final GuestAccess guest;
+    private final CheckoutSlots slots;
 
-    public OrderController(GuestAccess guest, OrderService orderService) {
+    public OrderController(GuestAccess guest, OrderService orderService, CheckoutSlots slots) {
         this.guest = guest;
         this.orderService = orderService;
+        this.slots = slots;
+    }
+
+    @PostMapping("/quote")
+    public WebResponse<OrderService.Quote> quote(@RequestBody @Valid CreateOrderRequest request) {
+        try (var slot = slots.preview()) {
+            return WebResponse.success(orderService.quote(request));
+        }
     }
 
     @PostMapping
@@ -34,9 +43,12 @@ public class OrderController {
             @RequestBody @Valid CreateOrderRequest request
     ) {
         GuestAccess.validateKey(idempotencyKey);
-        OrderResponse response = orderService.createOrder(request, idempotencyKey, GuestAccess.digest(token));
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(WebResponse.success(response, "Order created successfully"));
+        String guestHash = GuestAccess.digest(token);
+        try (var slot = slots.submit()) {
+            OrderResponse response = orderService.createOrder(request, idempotencyKey, guestHash);
+            return ResponseEntity.status(HttpStatus.CREATED)
+                    .body(WebResponse.success(response, "Order created successfully"));
+        }
     }
 
     @GetMapping("/{id}")

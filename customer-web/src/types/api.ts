@@ -43,6 +43,7 @@ export interface OrderItemRequest {
 }
 
 export interface CreateOrderRequest {
+  expectedPrice?: { promotionId: number | null; total: number };
   outletId: number;
   orderType: OrderType;
   tableNumber?: string | null;
@@ -62,17 +63,32 @@ export interface OrderLineResponse {
   notes?: string | null;
 }
 
-export interface OrderResponse {
+export interface Promotion {
+  name: string;
+  percentOff: number;
+  minimum: number;
+  discountCap: number;
+  endsAt: string;
+  menuIds: number[];
+}
+
+export interface OrderQuote {
+  subtotal: number;
+  discountAmount: number;
+  promotionId: number | null;
+  promotionName: string | null;
+  taxAmount: number;
+  serviceCharge: number;
+  total: number;
+}
+
+export interface OrderResponse extends OrderQuote {
   id: string; // UUID
   outletId: number;
   orderType: OrderType;
   tableNumber?: string | null;
   queueNumber?: number | null;
   customerName?: string | null;
-  subtotal: number;
-  taxAmount: number;
-  serviceCharge: number;
-  total: number;
   status: OrderStatus;
   notes?: string | null;
   version: number;

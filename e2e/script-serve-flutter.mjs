@@ -67,9 +67,9 @@ function handleRequest(req, res) {
   if (phoneLan && req.socket.localAddress !== '127.0.0.1') {
     const route = rawUrl.split('?')[0];
     const guestRead = req.method === 'GET' &&
-      /^\/api\/v1\/(outlets\/\d+(\/(menu|tables(\/\d+)?))?|orders\/[a-f0-9-]+(\/stream)?)$/.test(route);
+      /^\/api\/v1\/(outlets\/\d+(\/(menu|promotions|tables(\/\d+)?))?|orders\/[a-f0-9-]+(\/stream)?)$/.test(route);
     const guestWrite = req.method === 'POST' &&
-      /^\/api\/v1\/(orders(\/[a-f0-9-]+\/payment)?|outlets\/\d+\/tables\/[A-Za-z0-9_-]+\/open)$/.test(route);
+      /^\/api\/v1\/(orders(\/quote|\/[a-f0-9-]+\/payment)?|outlets\/\d+\/tables\/[A-Za-z0-9_-]+\/open)$/.test(route);
     if (route.startsWith('/__') || (route.startsWith('/api/') && !guestRead && !guestWrite)) {
       res.writeHead(403);
       res.end('Use the laptop for staff access.');

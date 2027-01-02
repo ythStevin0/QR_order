@@ -2,6 +2,8 @@ import type {
   MenuItem,
   TableContext,
   CreateOrderRequest,
+  OrderQuote,
+  Promotion,
   OrderResponse,
   PaymentResponse,
   WebResponse,
@@ -25,7 +27,7 @@ function guestHeaders(orderId: string) {
 
 const BASE_URL = '/api/v1';
 
-class ApiHttpError extends Error {
+export class ApiHttpError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
@@ -83,6 +85,16 @@ export const api = {
   },
 
   // 3. Ordering
+  promotions(outletId: number) {
+    return fetchJson<Promotion[]>(BASE_URL + '/outlets/' + outletId + '/promotions');
+  },
+
+  quote(request: CreateOrderRequest, signal: AbortSignal) {
+    return fetchJson<OrderQuote>(BASE_URL + '/orders/quote', {
+      method: 'POST', body: JSON.stringify(request), signal,
+    });
+  },
+
   async createOrder(request: CreateOrderRequest): Promise<OrderResponse> {
     const body = JSON.stringify(request);
     if (pending?.body !== body) {

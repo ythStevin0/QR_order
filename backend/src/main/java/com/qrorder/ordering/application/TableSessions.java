@@ -91,12 +91,13 @@ public class TableSessions {
     public void cancelUnpaid(long outlet, UUID id, String username) {
         // Serialize with cash, EDC and QRIS. Never cancel a payment in progress.
         var order = repository.lockForPayment(id)
-                .filter(o -> o.getOutlet().getId() == outlet && o.getOrderType() == OrderType.DINE_IN)
-                .orElseThrow(() -> new BadRequestException("Pesanan meja tidak ditemukan."));
+                .filter(o -> o.getOutlet().getId() == outlet &&
+                        (o.getOrderType() == OrderType.DINE_IN || o.getPromotionId() != null))
+                .orElseThrow(() -> new BadRequestException("Pesanan tidak ditemukan."));
         if (order.getStatus() != OrderStatus.PENDING_PAYMENT ||
                 Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS (SELECT 1 FROM payment WHERE order_id = ?)",
                         Boolean.class, id))) {
-            throw new Conflict("Pesanan sudah diproses. Periksa pembayaran sebelum membuka kembali meja.");
+            throw new Conflict("Pesanan sudah diproses. Periksa pembayaran sebelum membatalkan pesanan.");
         }
         order.transitionTo(OrderStatus.CANCELLED, username);
     }

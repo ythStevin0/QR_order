@@ -5,6 +5,8 @@ import com.qrorder.identity.infrastructure.LocalStaffSetup;
 import com.qrorder.kitchen.application.KitchenService;
 import com.qrorder.ordering.api.dto.OrderResponse;
 import com.qrorder.ordering.application.OrderService;
+import com.qrorder.promotion.CheckoutSlots;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -15,9 +17,13 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -28,7 +34,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.username=qr_test", "spring.datasource.password=${QR_TEST_PASSWORD}",
         "spring.data.redis.host=127.0.0.1", "spring.data.redis.port=${QR_TEST_REDIS_PORT}",
         "spring.data.redis.password=${QR_TEST_PASSWORD}", "app.qris.mode=DISABLED",
-        "QR_SETUP_CASHIER1=integration-cashier-password"
+        "app.checkout-slots=3",
+        "QR_SETUP_CASHIER1=integration-cashier-password", "QR_SETUP_ADMIN=integration-admin-password"
 })
 @ActiveProfiles("local")
 @AutoConfigureMockMvc
@@ -39,6 +46,7 @@ class SecurityIntegrationIT {
     @Autowired LocalStaffSetup staffSetup;
     @Autowired KitchenService kitchen;
     @Autowired OrderService orders;
+    @Autowired CheckoutSlots slots;
 
     private final String key = UUID.randomUUID().toString();
     private final String token = "a".repeat(64);
@@ -90,6 +98,213 @@ class SecurityIntegrationIT {
                 .content("{\"username\":\"cashier1\",\"password\":\"integration-cashier-password\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return "Bearer " + json.readTree(login).path("token").asText();
+    }
+
+    @Test
+    void checkoutSlotsReserveSubmissionCapacityAndRejectBeforeWriting() throws Exception {
+        String body = """
+                {"outletId":1,"orderType":"TAKE_AWAY","customerName":"Checkout",
+                 "items":[{"menuItemId":1,"quantity":1}]}
+                """;
+        var submit = post("/api/v1/orders").header("X-Order-Token", token).header("Idempotency-Key", key)
+                .contentType("application/json").content(body);
+        try (var first = slots.preview(); var second = slots.preview()) {
+            mvc.perform(get("/api/v1/outlets/1/promotions")).andExpect(status().isServiceUnavailable());
+            mvc.perform(post("/api/v1/orders/quote").contentType("application/json").content(body))
+                    .andExpect(status().isServiceUnavailable()).andExpect(header().string("Retry-After", "2"))
+                    .andExpect(jsonPath("$.type").value("https://qrorder.com/errors/checkout-busy"));
+            try (var last = slots.submit()) {
+                var before = db.queryForObject("SELECT count(*) FROM orders", Long.class);
+                mvc.perform(submit).andExpect(status().isServiceUnavailable());
+                assertEquals(before, db.queryForObject("SELECT count(*) FROM orders", Long.class));
+                mvc.perform(get("/api/v1/outlets/1")).andExpect(status().isOk());
+            }
+            mvc.perform(submit).andExpect(status().isCreated());
+            assertEquals("2", redis.opsForValue().get("qr:{checkout}:count"));
+        }
+        mvc.perform(post("/api/v1/orders/quote").contentType("application/json")
+                        .content(body.replace("\"menuItemId\":1", "\"menuItemId\":999999")))
+                .andExpect(status().isNotFound());
+        assertFalse(redis.hasKey("qr:{checkout}:count"));
+        assertFalse(redis.hasKey("qr:{checkout}:leases"));
+    }
+
+    @Test
+    void checkoutBurstSharesThreeSlotsAcrossWorkers() throws Exception {
+        var replica = new CheckoutSlots(redis, 3, new SimpleMeterRegistry());
+        var start = new CountDownLatch(1);
+        var held = new ConcurrentLinkedQueue<CheckoutSlots.Slot>();
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var attempts = new ArrayList<Future<Boolean>>();
+            for (int i = 0; i < 32; i++) {
+                var instance = i % 2 == 0 ? slots : replica;
+                attempts.add(workers.submit(() -> {
+                    start.await();
+                    try {
+                        held.add(instance.submit());
+                        return true;
+                    } catch (CheckoutSlots.Busy full) {
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            int accepted = 0;
+            for (var attempt : attempts) if (attempt.get()) accepted++;
+            assertEquals(3, accepted);
+            assertEquals("3", redis.opsForValue().get("qr:{checkout}:count"));
+            assertEquals(3L, redis.opsForZSet().zCard("qr:{checkout}:leases"));
+        } finally {
+            held.forEach(CheckoutSlots.Slot::close);
+        }
+        assertFalse(redis.hasKey("qr:{checkout}:count"));
+    }
+
+    @Test
+    void expiredSlotCannotReleaseItsReplacement() {
+        String leases = "qr:{checkout}:leases";
+        try (var lost = slots.submit()) {
+            assertTrue(redis.getExpire(leases) > 0);
+            assertTrue(redis.getExpire("qr:{checkout}:count") > 0);
+            String owner = redis.opsForZSet().range(leases, 0, 0).iterator().next();
+            redis.opsForZSet().add(leases, owner, 0);
+            try (var one = slots.submit(); var two = slots.submit(); var three = slots.submit()) {
+                lost.close();
+                assertThrows(CheckoutSlots.Busy.class, slots::submit);
+                assertEquals("3", redis.opsForValue().get("qr:{checkout}:count"));
+            }
+        }
+        assertFalse(redis.hasKey(leases));
+        assertFalse(redis.hasKey("qr:{checkout}:count"));
+    }
+
+    @Test
+    void promotionIsScopedQuotedAndReservedExactlyOnce() throws Exception {
+        String endpoint = "/api/v1/admin/outlets/1/promotions";
+        String login = mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content("{\"username\":\"admin\",\"password\":\"integration-admin-password\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String admin = "Bearer " + json.readTree(login).path("token").asText();
+        String staff = cashier();
+        String draft = """
+                {"name":"Hemat Mie","percentOff":20,"minimum":20000,"discountCap":5000,"quota":1,
+                 "startsAt":"2025-01-01T00:00:00Z","endsAt":"2099-01-01T00:00:00Z","menuIds":[1]}
+                """;
+        mvc.perform(get(endpoint)).andExpect(status().isUnauthorized());
+        mvc.perform(post(endpoint).header("Authorization", staff).contentType("application/json").content(draft))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/admin/outlets/2/promotions").header("Authorization", admin))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(endpoint).header("Authorization", admin).contentType("application/json")
+                .content(draft.replace("[1]", "[999999]"))).andExpect(status().isBadRequest());
+        String response = mvc.perform(post(endpoint).header("Authorization", admin)
+                .contentType("application/json").content(draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long promo = json.readTree(response).get("data").asLong();
+        String toggle = endpoint + "/" + promo + "/enabled";
+        String body = """
+                {"outletId":1,"orderType":"TAKE_AWAY","customerName":"Promo Test",
+                 "items":[{"menuItemId":1,"quantity":2},{"menuItemId":2,"quantity":1}]}
+                """.strip();
+        try {
+            mvc.perform(get("/api/v1/outlets/1/promotions"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].name").value("Hemat Mie"))
+                    .andExpect(jsonPath("$.data[0].used").doesNotExist());
+            mvc.perform(post("/api/v1/orders/quote").contentType("application/json")
+                    .content(body.replace("\"quantity\":2", "\"quantity\":1")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.discountAmount").value(0));
+            mvc.perform(post("/api/v1/orders/quote").contentType("application/json").content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.discountAmount").value(5000))
+                    .andExpect(jsonPath("$.data.total").value(46000));
+            mvc.perform(get(endpoint).header("Authorization", admin)).andExpect(jsonPath("$.data[0].used").value(0));
+            String checkout = body.substring(0, body.length()-1) +
+                    ",\"expectedPrice\":{\"promotionId\":" + promo + ",\"total\":46000}}";
+            java.util.function.Function<String, org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder> send =
+                    id -> post("/api/v1/orders").header("X-Order-Token", token).header("Idempotency-Key", id)
+                            .contentType("application/json").content(checkout);
+            String secondKey = UUID.randomUUID().toString();
+            mvc.perform(send.apply(UUID.randomUUID().toString()).content(checkout.replace("46000", "1")))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.type").value("https://qrorder.com/errors/price-changed"));
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var a = pool.submit(() -> mvc.perform(send.apply(key)).andReturn().getResponse().getStatus());
+                var b = pool.submit(() -> mvc.perform(send.apply(secondKey)).andReturn().getResponse().getStatus());
+                int first = a.get();
+                assertEquals(java.util.Set.of(201, 409), java.util.Set.of(first, b.get()));
+                var replay = mvc.perform(send.apply(first == 201 ? key : secondKey)).andExpect(status().isCreated())
+                        .andExpect(jsonPath("$.data.promotionName").value("Hemat Mie"))
+                        .andExpect(jsonPath("$.data.total").value(46000)).andReturn().getResponse();
+                UUID orderId = UUID.fromString(json.readTree(replay.getContentAsString()).at("/data/id").asText());
+                assertEquals(1, db.queryForObject("select used from promotion where id=?", Integer.class, promo));
+                String cancel = "/api/v1/outlets/1/unpaid-orders/" + orderId + "/cancel";
+                mvc.perform(post(cancel).header("Authorization", staff)).andExpect(status().is2xxSuccessful());
+                mvc.perform(post(cancel).header("Authorization", staff)).andExpect(status().isConflict());
+                assertEquals(0, db.queryForObject("select used from promotion where id=?", Integer.class, promo));
+            }
+            // The returned quota must still have a single winner during a new burst.
+            try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+                var start = new CountDownLatch(1);
+                var attempts = new ArrayList<Future<Integer>>();
+                for (int i = 0; i < 16; i++) {
+                    attempts.add(workers.submit(() -> {
+                        var request = send.apply(UUID.randomUUID().toString()).with(req -> {
+                            req.setRemoteAddr("192.0.2.10");
+                            return req;
+                        });
+                        start.await();
+                        return mvc.perform(request).andReturn().getResponse().getStatus();
+                    }));
+                }
+                start.countDown();
+                int created = 0;
+                for (var attempt : attempts) {
+                    int status = attempt.get();
+                    if (status == 201) created++;
+                    else assertTrue(status == 409 || status == 503, "Unexpected response " + status);
+                }
+                assertEquals(1, created);
+                assertEquals(1, db.queryForObject("select used from promotion where id=?", Integer.class, promo));
+                assertEquals(1, db.queryForObject(
+                        "select count(*) from orders where promotion_id=? and status <> 'CANCELLED'", Integer.class, promo));
+            }
+            assertFalse(redis.hasKey("qr:{checkout}:leases"));
+        } finally {
+            mvc.perform(put(toggle).param("enabled", "false").header("Authorization", admin)).andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/v1/orders/quote").contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(51750));
+    }
+
+    @Test
+    @Transactional
+    void oneBestOfferWinsAndOnlyQualifyingMenuItemsCount() throws Exception {
+        Long outlet = db.queryForObject("INSERT INTO outlet(name,is_open) VALUES ('Promo',true) RETURNING id", Long.class);
+        Long item = db.queryForObject("""
+                INSERT INTO menu_item(outlet_id,name,category,price) VALUES (?,'Mie','Makan',20000) RETURNING id
+                """, Long.class, outlet);
+        Long drink = db.queryForObject("""
+                INSERT INTO menu_item(outlet_id,name,category,price) VALUES (?,'Teh','Minum',5000) RETURNING id
+                """, Long.class, outlet);
+        db.update("""
+                INSERT INTO promotion(outlet_id,name,percent_off,minimum,discount_cap,quota,starts_at,ends_at,created_by)
+                VALUES (?, 'Semua', 10,0,9000,10,now()-interval '1 day',now()+interval '1 day',1),
+                       (?, 'Lama', 90,0,9000,10,now()-interval '2 days',now()-interval '1 day',1),
+                       (?, 'Besok', 90,0,9000,10,now()+interval '1 day',now()+interval '2 days',1)
+                """, outlet, outlet, outlet);
+        Long promo = db.queryForObject("""
+                INSERT INTO promotion(outlet_id,name,percent_off,minimum,discount_cap,quota,starts_at,ends_at,created_by)
+                VALUES (?, 'Teh', 60,5000,9000,10,now()-interval '1 day',now()+interval '1 day',1) RETURNING id
+                """, Long.class, outlet);
+        db.update("INSERT INTO promotion_menu VALUES (?,?)", promo, drink);
+        String quote = """
+                {"outletId":%d,"orderType":"DINE_IN","items":[{"menuItemId":%d,"quantity":1},{"menuItemId":%d,"quantity":1}]}
+                """.formatted(outlet, item, drink);
+        mvc.perform(post("/api/v1/orders/quote").contentType("application/json").content(quote))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.promotionName").value("Teh"))
+                .andExpect(jsonPath("$.data.discountAmount").value(3000));
+        db.update("UPDATE promotion SET enabled=false WHERE id=?", promo);
+        mvc.perform(post("/api/v1/orders/quote").contentType("application/json").content(quote))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.promotionName").value("Semua"))
+                .andExpect(jsonPath("$.data.discountAmount").value(2500));
     }
 
     @Test

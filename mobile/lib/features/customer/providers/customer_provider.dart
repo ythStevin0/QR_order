@@ -142,14 +142,6 @@ class CustomerState {
   int get totalCartCount =>
       cart.fold<int>(0, (sum, item) => sum + item.quantity);
 
-  int get subtotal => cart.fold<int>(0, (sum, item) => sum + item.lineTotal);
-  int get taxRateBps => outletContext?.taxRate ?? 1000;
-  int get serviceRateBps => outletContext?.serviceChargeRate ?? 500;
-  int get taxAmount => (subtotal * taxRateBps) ~/ 10000;
-  int get serviceAmount => (subtotal * serviceRateBps) ~/ 10000;
-  int get taxAndServiceAmount => taxAmount + serviceAmount;
-  int get grandTotal => subtotal + taxAndServiceAmount;
-
   int quantityForMenu(int menuItemId) {
     return cart
         .where((c) => c.menuItem.id == menuItemId)
@@ -412,18 +404,6 @@ class CustomerNotifier extends Notifier<CustomerState> {
     state = state.copyWith(cart: const [], orderNotes: '');
   }
 
-  Future<CustomerOrderModel> submitOrder({required String customerName}) async {
-    state = state.copyWith(customerName: customerName);
-    return api.createOrder(
-      outletId: state.outletId,
-      orderType: state.orderType,
-      tableNumber: state.orderType == 'DINE_IN' ? state.tableNumber : null,
-      customerName: customerName,
-      notes: state.orderNotes,
-      items: state.cart,
-    );
-  }
-
   Future<CustomerPaymentModel> createQrisPayment(String orderId) {
     return api.createQrisPayment(orderId);
   }
@@ -480,3 +460,13 @@ final customerApiServiceProvider =
 
 final customerProvider =
     NotifierProvider<CustomerNotifier, CustomerState>(CustomerNotifier.new);
+
+final quoteProvider = FutureProvider.autoDispose<OrderQuote>((ref) async {
+  final (outlet, type, cart) = ref.watch(customerProvider.select(
+    (s) => (s.outletId, s.orderType, s.cart),
+  ));
+  final api = ref.watch(customerApiServiceProvider);
+  await Future<void>.delayed(const Duration(milliseconds: 180));
+  if (!ref.mounted || cart.isEmpty) throw StateError('Keranjang sudah berubah');
+  return api.quote(outlet, type, cart);
+}, retry: (count, error) => null);

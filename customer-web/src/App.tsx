@@ -11,10 +11,12 @@ import type {
   CartItem,
   OrderType,
   OrderResponse,
+  OrderQuote,
+  Promotion,
   PaymentResponse,
 } from './types/api';
 import { api } from './api/client';
-import { saveActiveOrder, getActiveOrder, clearActiveOrder } from './utils/format';
+import { saveActiveOrder, getActiveOrder, clearActiveOrder, formatRupiah } from './utils/format';
 import { Header } from './components/Header';
 import { CategoryNav } from './components/CategoryNav';
 import { MenuItemCard } from './components/MenuItemCard';
@@ -79,6 +81,7 @@ export function App() {
   // 2. Data State
   const [context, setContext] = useState<TableContext | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [offers, setOffers] = useState<Promotion[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -276,14 +279,23 @@ export function App() {
     [cart]
   );
 
-  // Start checkout using methods enabled by the backend.
-  const handleSubmitOrder = async (customerName: string, notes: string, payWithQris: boolean) => {
+  useEffect(() => {
+    let current = true;
+    if (context?.outletIsOpen) {
+      api.promotions(outletId).then(data => { if (current) setOffers(data); })
+        .catch(() => { if (current) setOffers([]); });
+    }
+    return () => { current = false; };
+  }, [outletId, context]);
+
+  const handleSubmitOrder = async (customerName: string, notes: string, payWithQris: boolean, quote: OrderQuote) => {
     if (!context?.outletIsOpen || isSubmitting || (payWithQris && !context.qrisEnabled)) return;
     try {
       setIsSubmitting(true);
       setSubmitError(null);
 
       const orderPayload = {
+        expectedPrice: { promotionId: quote.promotionId, total: quote.total },
         outletId,
         orderType,
         tableNumber: orderType === 'DINE_IN' ? tableNumber : null,
@@ -399,6 +411,21 @@ export function App() {
               </div>
             </div>
 
+            {offers.length > 0 && (
+              <details className="mx-4 mt-2 rounded-xl bg-orange-50 text-orange-950 text-sm">
+                <summary className="p-3 cursor-pointer font-bold">
+                  {offers.length === 1 ? offers[0].name + ' · ' + offers[0].percentOff + '%' : offers.length + ' promo tersedia'}
+                </summary>
+                <p className="px-3 pb-2">Diskon terbaik otomatis di keranjang selama kuota tersedia.</p>
+                {offers.map((offer, i) => (
+                  <div key={i} className="border-t border-orange-200 p-3">
+                    <strong>{offer.name} · {offer.percentOff}% hingga {formatRupiah(offer.discountCap)}</strong>
+                    <p>{offer.menuIds.length ? menu.filter(m => offer.menuIds.includes(m.id)).map(m => m.name).join(', ') : 'Semua menu'}</p>
+                    <p>Min. {formatRupiah(offer.minimum)} untuk menu promo. Berlaku sampai {new Date(offer.endsAt).toLocaleString('id-ID')}.</p>
+                  </div>
+                ))}
+              </details>
+            )}
             {/* Category Navigation */}
             <CategoryNav
               categories={categories}

@@ -58,6 +58,7 @@ spring:
 
 # Security — JWT (Topik 14, 24, 29)
 app:
+  checkout-slots: ${CHECKOUT_SLOTS:6}
   qris:
     mode: ${QRIS_MODE:SANDBOX}
     server-key: ${MIDTRANS_SERVER_KEY:}

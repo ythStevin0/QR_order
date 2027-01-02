@@ -11,6 +11,7 @@ import com.qrorder.ordering.domain.*;
 import com.qrorder.ordering.infrastructure.OrderRepository;
 import com.qrorder.outlet.domain.Outlet;
 import com.qrorder.outlet.infrastructure.OutletRepository;
+import com.qrorder.promotion.Promotions;
 import com.qrorder.shared.error.BadRequestException;
 import com.qrorder.shared.error.IdempotencyConflictException;
 import com.qrorder.shared.error.ResourceNotFoundException;
@@ -49,6 +50,7 @@ public class OrderServiceImpl implements OrderService {
     private final IdempotencyKeyRepository idempotencyKeyRepository;
     private final ObjectMapper objectMapper;
     private final OrderMetricsService orderMetricsService;
+    private final Promotions promotions;
 
     public OrderServiceImpl(OrderRepository orderRepository,
                             MenuItemRepository menuItemRepository,
@@ -56,7 +58,7 @@ public class OrderServiceImpl implements OrderService {
                             OutletRepository outletRepository,
                             IdempotencyKeyRepository idempotencyKeyRepository,
                             ObjectMapper objectMapper,
-                            OrderMetricsService orderMetricsService) {
+                            OrderMetricsService orderMetricsService, Promotions promotions) {
         this.orderRepository = orderRepository;
         this.menuItemRepository = menuItemRepository;
         this.tableSessions = tableSessions;
@@ -64,10 +66,21 @@ public class OrderServiceImpl implements OrderService {
         this.idempotencyKeyRepository = idempotencyKeyRepository;
         this.objectMapper = objectMapper;
         this.orderMetricsService = orderMetricsService;
+        this.promotions = promotions;
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true, timeout = 15)
+    public Quote quote(CreateOrderRequest request) {
+        Outlet outlet = openOutlet(request.outletId());
+        Order order = new Order(outlet, request.orderType(), null, null);
+        price(order, request, outlet);
+        return new Quote(order.getSubtotal(), order.getPromotionId(), order.getPromotionName(),
+                order.getDiscountAmount(), order.getTaxAmount(), order.getServiceCharge(), order.getTotal());
+    }
+
+    @Override
+    @Transactional(timeout = 15)
     public OrderResponse createOrder(CreateOrderRequest request, String idempotencyKey, String guestHash) {
         log.info("Processing order creation [outletId={}, type={}]", request.outletId(), request.orderType());
 
@@ -88,12 +101,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // 2. Validate Outlet
-        Outlet outlet = outletRepository.findById(request.outletId())
-                .orElseThrow(() -> new ResourceNotFoundException("Outlet not found with id: " + request.outletId()));
-
-        if (!outlet.isOpen()) {
-            throw new BadRequestException("Outlet '%s' is currently closed for orders".formatted(outlet.getName()));
-        }
+        Outlet outlet = openOutlet(request.outletId());
 
         // 3. Validate Context (DINE_IN vs TAKE_AWAY)
         String tableNumber = null;
@@ -125,7 +133,27 @@ public class OrderServiceImpl implements OrderService {
         // Record initial status history
         order.getStatusHistory().add(new OrderStatusHistory(order, null, OrderStatus.PENDING_PAYMENT, "SYSTEM"));
 
-        // 5. Add lines with server-side price snapshots
+        price(order, request, outlet);
+        var expected = request.expectedPrice();
+        if (expected != null && (expected.total() != order.getTotal() ||
+                !java.util.Objects.equals(expected.promotionId(), order.getPromotionId()))) {
+            throw new Promotions.PriceChanged();
+        }
+        promotions.reserve(order);
+
+        return persist(order, idempotencyKey, requestHash);
+    }
+
+    private Outlet openOutlet(Long id) {
+        Outlet outlet = outletRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Outlet not found with id: " + id));
+        if (!outlet.isOpen()) {
+            throw new BadRequestException("Outlet '%s' is currently closed for orders".formatted(outlet.getName()));
+        }
+        return outlet;
+    }
+
+    private void price(Order order, CreateOrderRequest request, Outlet outlet) {
         List<Long> ids = request.items().stream().map(OrderItemRequest::menuItemId).distinct().toList();
         var menu = menuItemRepository.findAllById(ids).stream()
                 .collect(java.util.stream.Collectors.toMap(MenuItem::getId, item -> item));
@@ -143,9 +171,12 @@ public class OrderServiceImpl implements OrderService {
             order.addLine(menuItem.getId(), menuItem.getName(), menuItem.getPrice(), itemReq.quantity(), itemReq.notes());
         }
 
-        // 6. Calculate total 100% on server
+        promotions.applyBest(order);
         order.calculateTotals(outlet.getTaxRate(), outlet.getServiceChargeRate());
+    }
 
+    private OrderResponse persist(Order order, String idempotencyKey, String requestHash) {
+        Outlet outlet = order.getOutlet();
         Order savedOrder = orderRepository.save(order);
         CorrelationFilter.setOrderId(savedOrder.getId());
         CorrelationFilter.setOutletId(outlet.getId());

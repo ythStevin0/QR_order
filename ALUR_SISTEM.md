@@ -17,7 +17,7 @@ Beberapa hal belum diputuskan pemilik produk. Alur di bawah memakai asumsi ini, 
 |---|---|
 | A1 | Pelanggan **tidak wajib login** untuk memesan lewat website. Login hanya untuk fitur akun (riwayat, voucher, poin) |
 | A2 | **Aplikasi Flutter** untuk pelanggan dan staf, dengan tampilan berbeda menurut **peran** |
-| A3 | Voucher dan diskon hanya berlaku untuk **pengguna yang login** (di aplikasi) |
+| A3 | [Promo otomatis per outlet](README.md#promo-otomatis-per-outlet) berlaku juga untuk tamu tanpa akun. Syarat login pada bagian 5 dan 6 hanya untuk rencana voucher pribadi. |
 | A4 | Pesanan masuk ke dapur lewat **print agent** (printer struk + alarm) dan layar dapur |
 | A5 | Pembayaran memakai QRIS lewat penyedia pembayaran (mock di awal) |
 | A6 | Harga akhir, diskon, dan status pesanan **selalu dihitung dan diputuskan server** |
@@ -154,7 +154,7 @@ Nomor antrean unik **per hari bisnis per outlet** dan dibuat dengan penguncian d
 
 ## 5. Alur C: pelanggan di aplikasi (login, riwayat, voucher)
 
-**[Asumsi A1, A3]** Aplikasi memberi nilai lebih daripada web: akun, riwayat, voucher.
+**[Asumsi A1, A3]** Bagian 5 dan 6 menggambarkan rencana voucher pribadi. Pada versi saat ini, pelanggan langsung melihat promo di menu dan server menghitung potongan saat pelanggan membuka keranjang. Pelanggan tidak perlu mengetik kode voucher.
 
 ![Diagram 04-alur-aplikasi](diagram/04-alur-aplikasi.png)
 

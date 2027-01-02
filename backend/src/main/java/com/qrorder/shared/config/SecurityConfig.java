@@ -46,13 +46,15 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                 .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**",
+                        "/api/v1/outlets/{outlet}/promotions",
                         "/api/v1/outlets/{outlet}", "/api/v1/outlets/{outlet}/tables",
                         "/api/v1/outlets/{outlet}/tables/{table}", "/api/v1/outlets/{outlet}/menu", "/api/v1/orders/{id}", "/api/v1/orders/{id}/stream").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/outlets/{outlet}/tables/{table}/open",
-                        "/api/v1/auth/login", "/api/v1/orders",
+                        "/api/v1/auth/login", "/api/v1/orders", "/api/v1/orders/quote",
                         "/api/v1/orders/{id}/payment",
                         "/api/v1/payments/webhook").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/auth/me").authenticated()
+                .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/v1/auth/logout").authenticated()
                 .requestMatchers(HttpMethod.GET, "/api/v1/kitchen/**").hasAnyRole("KITCHEN", "ADMIN")
                 .requestMatchers(HttpMethod.PATCH, "/api/v1/orders/{id}/status").hasAnyRole("KITCHEN", "ADMIN")

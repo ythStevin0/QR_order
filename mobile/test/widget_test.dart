@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:qr_order_app/features/customer/models/customer_models.dart';
 import 'package:qr_order_app/features/customer/providers/customer_provider.dart';
 import 'package:qr_order_app/features/customer/services/customer_api_service.dart';
+import 'package:qr_order_app/features/customer/widgets/order_summary.dart';
 import 'package:qr_order_app/features/kitchen/models/kitchen_order.dart';
 import 'package:qr_order_app/features/kitchen/providers/kitchen_provider.dart';
 
@@ -117,6 +118,35 @@ KitchenOrder _buildOrder({
 }
 
 void main() {
+  testWidgets('Busy checkout lets guests retry the quote without resubmitting',
+      (tester) async {
+    var attempts = 0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        quoteProvider.overrideWith((ref) async {
+          if (++attempts == 1) throw CheckoutBusy();
+          return OrderQuote.fromJson({
+            'subtotal': 20000,
+            'discountAmount': 2000,
+            'promotionName': 'Hemat',
+            'taxAmount': 1800,
+            'serviceCharge': 900,
+            'total': 20700,
+          });
+        }),
+      ],
+      child: const MaterialApp(home: Scaffold(body: OrderSummary())),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Tunggu 2 detik'), findsOneWidget);
+    expect(find.text('Total Pembayaran'), findsNothing);
+    await tester.tap(find.text('Coba lagi'));
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('Promo Hemat'), findsOneWidget);
+    expect(find.text('Total Pembayaran'), findsOneWidget);
+  });
+
   test('Checkout only offers QRIS when enabled by the server', () {
     final context = <String, dynamic>{
       'outletId': 1,

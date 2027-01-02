@@ -23,6 +23,16 @@ class CustomerCatalogData {
   });
 }
 
+class CheckoutBusy implements Exception {
+  @override
+  String toString() => 'Layanan pemesanan sedang sibuk. Tunggu 2 detik.';
+}
+
+class PriceChanged implements Exception {
+  @override
+  String toString() => 'Promo atau harga berubah. Periksa total terbaru dan konfirmasi lagi.';
+}
+
 class CustomerApiService {
   final Dio _dio = ApiClient().dio;
 
@@ -180,7 +190,22 @@ class CustomerApiService {
     }
   }
 
+  Future<OrderQuote> quote(int outlet, String type, List<CustomerCartItem> cart) async {
+    try {
+      final result = await _dio.post('/orders/quote', data: {
+        'outletId': outlet, 'orderType': type,
+        'items': [for (final item in cart)
+          {'menuItemId': item.menuItem.id, 'quantity': item.quantity}],
+      });
+      return OrderQuote.fromJson(result.data['data']);
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 503) throw CheckoutBusy();
+      throw Exception(_extractError(e));
+    }
+  }
+
   Future<CustomerOrderModel> createOrder({
+    required OrderQuote quote,
     required int outletId,
     required String orderType,
     String? tableNumber,
@@ -190,6 +215,7 @@ class CustomerApiService {
   }) async {
     try {
       final payload = {
+        'expectedPrice': {'promotionId': quote.promotionId, 'total': quote.total},
         'outletId': outletId,
         'orderType': orderType,
         'tableNumber': orderType == 'DINE_IN' ? tableNumber : null,
@@ -229,6 +255,11 @@ class CustomerApiService {
       _tokens[_sessionKey(order.id)] = token;
       return order;
     } on DioException catch (e) {
+      final body = e.response?.data;
+      if (e.response?.statusCode == 409 && body is Map &&
+          body['type'] == 'https://qrorder.com/errors/price-changed') {
+        throw PriceChanged();
+      }
       throw Exception(_extractError(e));
     }
   }

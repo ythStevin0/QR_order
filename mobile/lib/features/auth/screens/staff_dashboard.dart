@@ -11,6 +11,7 @@ import '../../customer/models/customer_models.dart';
 import '../providers/auth_provider.dart';
 import 'staff_actions.dart';
 import 'counter_payment.dart';
+import 'promotion_screen.dart';
 
 class StaffDashboard extends ConsumerStatefulWidget {
   const StaffDashboard({super.key});
@@ -101,9 +102,11 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
-        title: Text('Batalkan pesanan Meja ${order.tableNumber}?'),
+        title: Text(order.isDineIn ? 'Batalkan pesanan Meja ${order.tableNumber}?' : 'Batalkan pesanan bawa pulang?'),
         content: Text('Kode ${order.id.substring(0, 8).toUpperCase()} • ${formatRupiah(order.total)}\n'
-            'Pastikan pelanggan belum membayar. Meja akan tersedia kembali.'),
+            'Pastikan pelanggan belum membayar.'
+            '${order.isDineIn ? " Meja akan tersedia kembali." : ""}'
+            '${order.discountAmount > 0 ? " Kuota promo akan dikembalikan." : ""}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Kembali')),
           FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Batalkan pesanan')),
@@ -192,6 +195,15 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
                         icon: const Icon(Icons.soup_kitchen),
                         label: const Text('Layar Dapur'),
                       ),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => PromotionScreen(outlet: auth.grant!.outletId),
+                          ),
+                        ),
+                        icon: const Icon(Icons.local_offer_outlined),
+                        label: const Text('Kelola Promo'),
+                      ),
                     ],
                   ),
                 ],
@@ -244,6 +256,11 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
                                 .map((i) => '${i.quantity}× ${i.itemName}')
                                 .join(', '),
                           ),
+                          if (order.discountAmount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Text('Diskon ${order.promotionName}  −${formatRupiah(order.discountAmount)}'),
+                            ),
                           const Divider(height: 24),
                           Wrap(
                             spacing: 16,
@@ -272,7 +289,7 @@ class _StaffDashboardState extends ConsumerState<StaffDashboard> {
                                 onPressed: _loading ? null : () => _collect(order),
                                 child: const Text('Terima pembayaran'),
                               ),
-                              if (order.isDineIn)
+                              if (order.isDineIn || order.discountAmount > 0)
                                 TextButton(
                                   onPressed: _loading ? null : () => _cancelUnpaid(order),
                                   child: const Text('Batalkan pesanan'),
