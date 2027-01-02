@@ -13,7 +13,6 @@ import com.qrorder.payment.api.dto.PaymentWebhookRequest;
 import com.qrorder.payment.domain.Payment;
 import com.qrorder.payment.domain.QrisPayment;
 import com.qrorder.payment.infrastructure.QrisGateway;
-import java.util.List;
 import com.qrorder.payment.domain.PaymentProvider;
 import com.qrorder.payment.domain.PaymentStatus;
 import com.qrorder.payment.infrastructure.PaymentRepository;
@@ -107,6 +106,21 @@ class PaymentServiceTest {
         assertEquals("QR-" + order.getId().toString().replace("-", ""), response.reference());
 
         verify(paymentRepository, times(1)).saveAndFlush(any(Payment.class));
+    }
+
+    @Test
+    void pendingQrIsReusedWithoutAnotherCharge() {
+        when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
+        when(gateway.enabled()).thenReturn(true);
+        String image = "https://api.midtrans.com/v2/qris/transaction/qr-code";
+        var qr = new QrisPayment(order, PaymentProvider.MIDTRANS, "QR-live", order.getTotal(),
+                java.time.Instant.now().plusSeconds(60), null, image, null);
+        when(paymentRepository.findFirstByOrderIdAndStatusOrderByIdAsc(order.getId(), PaymentStatus.PENDING))
+                .thenReturn(Optional.of(qr));
+        when(gateway.acceptsImage(image)).thenReturn(true);
+        var response = paymentService.createPayment(order.getId(), new CreatePaymentRequest(PaymentProvider.MIDTRANS));
+        assertEquals(qr.getReference(), response.reference());
+        verify(gateway, never()).charge(anyString(), anyLong());
     }
 
     @Test
@@ -250,8 +264,7 @@ class PaymentServiceTest {
     @Test
     void counterRejectsUnresolvedProviderPayment() {
         when(orderRepository.lockForPayment(order.getId())).thenReturn(Optional.of(order));
-        when(paymentRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING))
-                .thenReturn(List.of(new Payment(order, PaymentProvider.MIDTRANS, "QR-live", order.getTotal(), null)));
+        when(paymentRepository.existsByOrderIdAndStatus(order.getId(), PaymentStatus.PENDING)).thenReturn(true);
         assertThrows(BadRequestException.class, () -> paymentService.payWithCash(order.getId(),
                 new com.qrorder.payment.api.dto.PayCashRequest(3L, 50000L)));
         assertEquals(OrderStatus.PENDING_PAYMENT, order.getStatus());

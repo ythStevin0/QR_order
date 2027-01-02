@@ -44,6 +44,29 @@ Pilih profil `prod` dan `QRIS_MODE=DISABLED` untuk pembayaran di kasir saja. Unt
 - **Pembatasan login (1, 12, 21, 35)** — Batas per menit adalah 6 permintaan per username dan 30 per alamat IP yang terlihat oleh backend. Redis memperbarui penghitung dan TTL secara atomik. Saat Redis tidak tersedia, tiap proses memakai penghitung lokal. Respons 429 menyertakan `Retry-After`.
 - **Akun staf dan pembayaran** — Kredensial bawaan dinonaktifkan setelah migrasi di semua profil. API menyampaikan ketersediaan QRIS lewat `qrisEnabled`. Pelunasan hanya melalui staf berwenang atau hasil verifikasi Midtrans.
 
+## Memori dan kueri PostgreSQL
+
+HikariCP membatasi koneksi **per proses API**. Profil `local` memakai maksimal 4 koneksi, mempertahankan minimal 1 koneksi siaga dan menetapkan `idle-timeout` 60 detik untuk koneksi ekstra. Profil produksi tetap memakai maksimal 10 dan minimal 2. Variabel `DB_POOL_SIZE` mengganti batas maksimum. Saat aplikasi dimulai, Flyway menerapkan [V15](backend/src/main/resources/db/migration/V15__active_kitchen_queue.sql). Pada tabel besar, jadwalkan migrasi di luar jam sibuk karena pembuatan indeks dapat menahan penulisan.
+
+Untuk mengulang pengukuran dari PowerShell, jalankan perintah berikut saat kontainer lokal aktif. [Skrip uji](ops/postgres-plans.sql) memakai tabel sementara dengan struktur V14 atau lebih baru dan mengakhiri transaksi dengan `ROLLBACK`.
+
+```powershell
+podman stats --no-stream qrorder-local-5433
+podman exec qrorder-local-5433 psql -X -p 5433 -U qrorder -d qrorder -c "SELECT state, count(*) FROM pg_stat_activity WHERE datname=current_database() AND backend_type='client backend' AND pid<>pg_backend_pid() GROUP BY state"
+Get-Content -Raw .\ops\postgres-plans.sql | podman exec -i qrorder-local-5433 psql -X -p 5433 -U qrorder -d qrorder
+```
+
+Hasil satu pengujian PostgreSQL 16.15 dengan 50.000 pesanan buatan, 500 pesanan aktif dan 150.000 baris item pada 2 Januari 2027.
+
+| Kueri | Sebelum | Sesudah |
+|---|---|---|
+| Riwayat kasir, 21 baris setelah posisi 40.000 | Predikat `OR` menyaring 40.000 baris dan mengakses 1.298 blok lokal | Kursor `(created_at, id)` masuk ke `Index Cond` pada indeks V8 dan mengakses 6 blok lokal |
+| Halaman pertama dapur, 100 pesanan tanpa detail | Indeks lama membaca 500 pesanan lalu mengurutkan dengan 59 kB | Indeks parsial V15 membaca 100 pesanan sesuai urutan tanpa langkah `Sort` |
+
+Jumlah blok diambil dari `Buffers: local hit + read` pada simpul teratas. Hasil dapat berubah menurut data dan cache. Layar dapur tetap menerima seluruh antrean dalam satu respons. Server membaca per 100 pesanan dan mengambil detail per kelompok sehingga tidak memerlukan `DISTINCT` atas gabungan pesanan, item dan outlet. Respons dan objek di Java masih bertambah sesuai jumlah pesanan aktif.
+
+Saat mendiagnosis lonjakan RAM, bandingkan statistik kontainer dan koneksi pada saat sepi dan sibuk. Di mesin uji, kontainer memakai sekitar 33 MB sesaat setelah menyala tanpa API. [PostgreSQL](https://www.postgresql.org/docs/16/runtime-config-resource.html) menghitung `work_mem` per operasi. Pengaturan lokal 4 MB dan `hash_mem_multiplier=2` memberi anggaran dasar 8 MB untuk satu operasi hash. Periksa penggunaan file sementara sebelum mengubah batas ini. Pertimbangkan [PgBouncer](https://www.pgbouncer.org/features.html) jika beberapa proses API menyisakan banyak koneksi menganggur dan totalnya mendekati kapasitas database. Uji kompatibilitas transaksi dan migrasi terlebih dahulu.
+
 ## Verifikasi
 
 Jalankan `mvn test` dari `backend`, `flutter analyze` dan `flutter test` dari `mobile`, serta `npm run build` dari `customer-web`. Untuk integrasi jalankan `powershell.exe -NoProfile -File .\backend\test-security.ps1` dari akar proyek. Tambahkan `-Browser` untuk Playwright setelah membangun Flutter web. Gunakan port 3001, 5173 dan 18089 yang kosong. Skrip membuat database dan sandi sementara.

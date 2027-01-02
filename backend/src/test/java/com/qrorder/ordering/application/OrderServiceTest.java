@@ -78,6 +78,13 @@ class OrderServiceTest {
     }
 
     @Test
+    void invalidCursorDoesNotRestartHistoryFromPageOne() {
+        assertThrows(BadRequestException.class, () -> orderService.getOrdersByOutletKeyset(1L, 20, "bad!"));
+        assertThrows(BadRequestException.class, () -> orderService.getOrdersByOutletKeyset(1L, 20, "A".repeat(129)));
+        verifyNoInteractions(orderRepository);
+    }
+
+    @Test
     @DisplayName("createOrder: Successfully creates DINE_IN order with server-calculated price")
     void createDineInOrderSuccess() {
         when(outletRepository.findById(1L)).thenReturn(Optional.of(outlet));

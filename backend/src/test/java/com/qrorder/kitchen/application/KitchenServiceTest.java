@@ -61,7 +61,7 @@ class KitchenServiceTest {
     @Test
     @DisplayName("getActiveKitchenOrders: Fetches active queue (PAID, PREPARING, READY)")
     void getActiveKitchenOrdersSuccess() {
-        when(orderRepository.findKitchenQueue(eq(1L), any())).thenReturn(List.of(order));
+        when(orderRepository.findFirstKitchenPage(eq(1L), any())).thenReturn(List.of(order));
 
         List<OrderResponse> result = kitchenService.getActiveKitchenOrders(1L);
 

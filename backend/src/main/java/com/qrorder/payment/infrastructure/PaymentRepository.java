@@ -12,7 +12,8 @@ import java.util.UUID;
 @Repository
 public interface PaymentRepository extends JpaRepository<Payment, Long> {
     Optional<Payment> findByReference(String reference);
-    java.util.List<Payment> findByOrderIdAndStatus(UUID orderId, PaymentStatus status);
+    Optional<Payment> findFirstByOrderIdAndStatusOrderByIdAsc(UUID orderId, PaymentStatus status);
+    boolean existsByOrderIdAndStatus(UUID orderId, PaymentStatus status);
 
     @Query("select p.order.id from Payment p where p.reference = :reference")
     Optional<UUID> orderForReference(@Param("reference") String reference);
